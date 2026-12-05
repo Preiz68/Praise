@@ -1,0 +1,72 @@
+export type UserRole = "student" | "admin";
+export type QuestionType = "mcq" | "short_answer" | "numerical";
+export type QuestionDifficulty = "easy" | "medium" | "hard";
+export type QuestionStatus = "draft" | "published" | "archived";
+export type ToleranceType = "absolute" | "percentage";
+export type AttemptStatus = "in_progress" | "completed" | "abandoned";
+export type TopicState = "locked" | "available" | "in_progress" | "completed" | "mastered";
+
+export interface Profile {
+  id: string;
+  email: string;
+  full_name: string;
+  role: UserRole;
+  is_active: boolean;
+  avatar_url: string | null;
+  last_active_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SanitizedOption {
+  id: string;
+  option_label: string;
+  option_text: string;
+  display_order: number;
+}
+
+export interface QuestionImageDTO {
+  id: string;
+  public_url: string;
+  alt_text: string;
+  width: number | null;
+  height: number | null;
+}
+
+/**
+ * Student-facing sanitized question DTO.
+ * Strictly NEVER includes accepted answers, correct option IDs, or private explanations.
+ */
+export interface SanitizedQuestionDTO {
+  id: string;
+  question_type: QuestionType;
+  prompt_markdown: string;
+  difficulty: QuestionDifficulty;
+  display_order: number;
+  options: SanitizedOption[];
+  images: QuestionImageDTO[];
+  requires_unit?: boolean;
+}
+
+export interface SubmittedAnswerPayload {
+  questionType: QuestionType;
+  selectedOptionId?: string;
+  textAnswer?: string;
+  numericValue?: string;
+  unit?: string;
+}
+
+export interface AnswerVerificationResult {
+  alreadyRecorded: boolean;
+  isCorrect: boolean;
+  attemptStatus: AttemptStatus;
+  answeredCount: number;
+  totalQuestions: number;
+  correctCount: number;
+  incorrectCount: number;
+  scorePercentage: number;
+  isQualified: boolean;
+  completed: boolean;
+  unlockedNextTopicId: string | null;
+  activeDurationSeconds: number;
+}

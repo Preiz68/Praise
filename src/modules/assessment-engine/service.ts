@@ -1,0 +1,857 @@
+import { getAdminDb } from "@/lib/firebase/admin";
+import { verifySubmittedAnswer, type AcceptedAnswerRecord } from "@/modules/answer-verification";
+import { fetchSanitizedQuestionsByIds } from "@/modules/question-bank/service";
+import { calculatePercentage } from "@/modules/scoring-engine";
+import { resolveTopicState } from "@/modules/progression-engine";
+import { DomainError, Errors } from "@/lib/http/errors";
+import type {
+  AnswerVerificationResult,
+  SubmittedAnswerPayload,
+  TopicState,
+} from "@/types/domain";
+
+export async function startOrResumeTopicAssessment(studentId: string, topicId: string) {
+  const db = getAdminDb();
+
+  const txResult = await db.runTransaction(async (tx) => {
+    const profileRef = db.collection("profiles").doc(studentId);
+    const topicRef = db.collection("topics").doc(topicId);
+
+    const [profileSnap, topicSnap] = await Promise.all([tx.get(profileRef), tx.get(topicRef)]);
+
+    if (!profileSnap.exists || !profileSnap.data()?.is_active) {
+      throw Errors.accountInactive();
+    }
+    if (!topicSnap.exists || !topicSnap.data()?.is_published) {
+      throw Errors.notFound("Topic not found", "TOPIC_NOT_FOUND");
+    }
+
+    const topicData = topicSnap.data()!;
+    const subjectId = topicData.subject_id as string;
+    const subjectRef = db.collection("subjects").doc(subjectId);
+    const subjectSnap = await tx.get(subjectRef);
+    if (!subjectSnap.exists || !subjectSnap.data()?.is_published) {
+      throw Errors.notFound("Subject not found", "SUBJECT_NOT_FOUND");
+    }
+
+    // Deterministic per-(student, topic) lock document serializes concurrent start requests
+    const compositeKey = `${studentId}__${topicId}`;
+    const unlockRef = db.collection("permanent_topic_unlocks").doc(compositeKey);
+    const lockRef = db.collection("student_topic_locks").doc(compositeKey);
+
+    const [lockSnap, subjectTopicsSnap, unlockSnap, inProgressSnap, allAttemptsSnap, setsSnap] =
+      await Promise.all([
+        tx.get(lockRef),
+        tx.get(
+          db
+            .collection("topics")
+            .where("subject_id", "==", subjectId)
+            .where("is_published", "==", true)
+        ),
+        tx.get(unlockRef),
+        tx.get(
+          db
+            .collection("assessment_attempts")
+            .where("student_id", "==", studentId)
+            .where("topic_id", "==", topicId)
+            .where("status", "==", "in_progress")
+            .limit(1)
+        ),
+        tx.get(
+          db
+            .collection("assessment_attempts")
+            .where("student_id", "==", studentId)
+            .where("topic_id", "==", topicId)
+        ),
+        tx.get(
+          db
+            .collection("question_sets")
+            .where("topic_id", "==", topicId)
+            .where("is_published", "==", true)
+            .where("is_active", "==", true)
+        ),
+      ]);
+
+    const sortedSubjectTopics = subjectTopicsSnap.docs
+      .map((d) => ({ id: d.id, display_order: Number(d.data().display_order ?? 1) }))
+      .sort((a, b) => a.display_order - b.display_order);
+
+    const isFirstTopic = sortedSubjectTopics[0]?.id === topicId;
+    if (!unlockSnap.exists && !isFirstTopic) {
+      throw Errors.topicLocked();
+    }
+
+    const now = new Date().toISOString();
+
+    const lockedAttemptId = lockSnap.exists
+      ? (lockSnap.data()?.active_attempt_id as string | null | undefined)
+      : null;
+    const lockedAttemptSnap = lockedAttemptId
+      ? await tx.get(db.collection("assessment_attempts").doc(lockedAttemptId))
+      : null;
+
+    const existingDoc =
+      lockedAttemptSnap &&
+      lockedAttemptSnap.exists &&
+      lockedAttemptSnap.data()?.status === "in_progress"
+        ? lockedAttemptSnap
+        : !inProgressSnap.empty
+          ? inProgressSnap.docs[0]!
+          : null;
+
+    if (existingDoc) {
+      const existing = existingDoc.data()!;
+
+      if (!unlockSnap.exists && isFirstTopic) {
+        tx.set(unlockRef, {
+          student_id: studentId,
+          subject_id: subjectId,
+          topic_id: topicId,
+          unlocked_by_attempt_id: null,
+          unlock_source: "initial_topic",
+          unlocked_at: now,
+        });
+      }
+
+      tx.set(
+        lockRef,
+        {
+          student_id: studentId,
+          topic_id: topicId,
+          active_attempt_id: existingDoc.id,
+          updated_at: now,
+        },
+        { merge: true }
+      );
+      tx.update(existingDoc.ref, { last_heartbeat_at: now });
+
+      return {
+        attemptId: existingDoc.id,
+        resumed: true,
+        status: existing.status as string,
+        attemptNumber: Number(existing.attempt_number),
+        questionSnapshot: (existing.question_snapshot as string[]) ?? [],
+        totalQuestions: Number(existing.total_questions),
+        answeredCount: Number(existing.answered_count ?? 0),
+        correctCount: Number(existing.correct_count ?? 0),
+        incorrectCount: Number(existing.incorrect_count ?? 0),
+        scorePercentage: Number(existing.score_percentage ?? 0),
+        activeDurationSeconds: Number(existing.active_duration_seconds ?? 0),
+        topic: {
+          id: topicId,
+          title: topicData.title as string,
+          subjectId,
+          masteryThreshold: Number(topicData.mastery_threshold ?? 90),
+          subjectTitle: (subjectSnap.data()?.title as string) ?? "",
+        },
+      };
+    }
+
+    if (setsSnap.empty) {
+      throw Errors.unprocessable(
+        "No published questions are configured for this topic yet.",
+        "NO_ACTIVE_QUESTION_SET"
+      );
+    }
+
+    // Deterministically pick the most recently updated active published set
+    const activeSet = [...setsSnap.docs].sort((a, b) =>
+      String(b.data().updated_at ?? b.data().created_at ?? "").localeCompare(
+        String(a.data().updated_at ?? a.data().created_at ?? "")
+      )
+    )[0]!;
+    const questionsSnap = await tx.get(
+      db
+        .collection("questions")
+        .where("question_set_id", "==", activeSet.id)
+        .where("status", "==", "published")
+    );
+
+    if (questionsSnap.empty) {
+      throw Errors.unprocessable(
+        "No published questions are configured for this topic yet.",
+        "NO_PUBLISHED_QUESTIONS"
+      );
+    }
+
+    let orderedQIds = questionsSnap.docs
+      .map((d) => ({
+        id: d.id,
+        display_order: Number(d.data().display_order ?? 1),
+        created_at: String(d.data().created_at ?? ""),
+      }))
+      .sort((a, b) => a.display_order - b.display_order || a.created_at.localeCompare(b.created_at))
+      .map((q) => q.id);
+
+    if (topicData.assessment_config?.shuffle_questions) {
+      orderedQIds = [...orderedQIds];
+      for (let i = orderedQIds.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [orderedQIds[i], orderedQIds[j]] = [orderedQIds[j]!, orderedQIds[i]!];
+      }
+    }
+
+    let maxAttemptNum = 0;
+    for (const d of allAttemptsSnap.docs) {
+      const n = Number(d.data().attempt_number ?? 0);
+      if (n > maxAttemptNum) maxAttemptNum = n;
+    }
+
+    if (!unlockSnap.exists && isFirstTopic) {
+      tx.set(unlockRef, {
+        student_id: studentId,
+        subject_id: subjectId,
+        topic_id: topicId,
+        unlocked_by_attempt_id: null,
+        unlock_source: "initial_topic",
+        unlocked_at: now,
+      });
+    }
+
+    const newAttemptRef = db.collection("assessment_attempts").doc();
+    const newAttemptData = {
+      student_id: studentId,
+      subject_id: subjectId,
+      topic_id: topicId,
+      question_set_id: activeSet.id,
+      attempt_number: maxAttemptNum + 1,
+      status: "in_progress",
+      question_snapshot: orderedQIds,
+      total_questions: orderedQIds.length,
+      answered_count: 0,
+      correct_count: 0,
+      incorrect_count: 0,
+      score_percentage: 0,
+      is_qualified: false,
+      started_at: now,
+      last_heartbeat_at: now,
+      completed_at: null,
+      active_duration_seconds: 0,
+      created_at: now,
+    };
+    tx.set(newAttemptRef, newAttemptData);
+    tx.set(
+      lockRef,
+      {
+        student_id: studentId,
+        topic_id: topicId,
+        active_attempt_id: newAttemptRef.id,
+        updated_at: now,
+      },
+      { merge: true }
+    );
+
+    return {
+      attemptId: newAttemptRef.id,
+      resumed: false,
+      status: "in_progress",
+      attemptNumber: newAttemptData.attempt_number,
+      questionSnapshot: orderedQIds,
+      totalQuestions: orderedQIds.length,
+      answeredCount: 0,
+      correctCount: 0,
+      incorrectCount: 0,
+      scorePercentage: 0,
+      activeDurationSeconds: 0,
+      topic: {
+        id: topicId,
+        title: topicData.title as string,
+        subjectId,
+        masteryThreshold: Number(topicData.mastery_threshold ?? 90),
+        subjectTitle: (subjectSnap.data()?.title as string) ?? "",
+      },
+    };
+  });
+
+  const [questions, responsesSnap] = await Promise.all([
+    fetchSanitizedQuestionsByIds(txResult.questionSnapshot),
+    db
+      .collection("assessment_responses")
+      .where("attempt_id", "==", txResult.attemptId)
+      .get(),
+  ]);
+
+  const responses = responsesSnap.docs
+    .map((d) => ({
+      questionId: d.data().question_id as string,
+      isCorrect: Boolean(d.data().is_correct),
+      answeredAt: String(d.data().answered_at ?? ""),
+    }))
+    .sort((a, b) => a.answeredAt.localeCompare(b.answeredAt));
+
+  return {
+    attemptId: txResult.attemptId,
+    resumed: txResult.resumed,
+    status: txResult.status,
+    attemptNumber: txResult.attemptNumber,
+    totalQuestions: txResult.totalQuestions,
+    answeredCount: txResult.answeredCount,
+    correctCount: txResult.correctCount,
+    incorrectCount: txResult.incorrectCount,
+    scorePercentage: txResult.scorePercentage,
+    activeDurationSeconds: txResult.activeDurationSeconds,
+    topic: txResult.topic,
+    questions,
+    responses,
+  };
+}
+
+export async function submitAssessmentAnswer(params: {
+  studentId: string;
+  attemptId: string;
+  questionId: string;
+  answer: SubmittedAnswerPayload;
+  timeSpentSeconds: number;
+  idempotencyKey?: string;
+}): Promise<AnswerVerificationResult> {
+  const db = getAdminDb();
+
+  // Verify answer server-side against accepted_answers before entering transaction
+  const ansSnap = await db
+    .collection("accepted_answers")
+    .where("question_id", "==", params.questionId)
+    .get();
+
+  const acceptedRows: AcceptedAnswerRecord[] = ansSnap.docs.map((d) => {
+    const data = d.data();
+    return {
+      id: d.id,
+      correct_option_id: (data.correct_option_id as string | null) ?? null,
+      answer_text: (data.answer_text as string | null) ?? null,
+      case_sensitive: Boolean(data.case_sensitive),
+      trim_whitespace: data.trim_whitespace !== false,
+      collapse_whitespace: data.collapse_whitespace !== false,
+      numeric_value: (data.numeric_value as number | string | null) ?? null,
+      numeric_tolerance: (data.numeric_tolerance as number | string | null) ?? 0,
+      tolerance_type: (data.tolerance_type as "absolute" | "percentage") ?? "absolute",
+      expected_unit: (data.expected_unit as string | null) ?? null,
+      unit_required: Boolean(data.unit_required),
+    };
+  });
+
+  const isCorrect = verifySubmittedAnswer(params.answer, acceptedRows);
+
+  return db.runTransaction(async (tx) => {
+    const attemptRef = db.collection("assessment_attempts").doc(params.attemptId);
+    const responseRef = db
+      .collection("assessment_responses")
+      .doc(`${params.attemptId}__${params.questionId}`);
+
+    const [attemptSnap, existingRespSnap, existingAttemptResponsesSnap] = await Promise.all([
+      tx.get(attemptRef),
+      tx.get(responseRef),
+      tx.get(
+        db.collection("assessment_responses").where("attempt_id", "==", params.attemptId)
+      ),
+    ]);
+
+    if (!attemptSnap.exists || attemptSnap.data()?.student_id !== params.studentId) {
+      throw Errors.notFound("Attempt not found", "ATTEMPT_NOT_FOUND");
+    }
+
+    const attempt = attemptSnap.data()!;
+
+    // Idempotent duplicate protection
+    if (existingRespSnap.exists) {
+      const existingResp = existingRespSnap.data()!;
+      return {
+        alreadyRecorded: true,
+        isCorrect: Boolean(existingResp.is_correct),
+        attemptStatus: attempt.status,
+        answeredCount: Number(attempt.answered_count ?? 0),
+        totalQuestions: Number(attempt.total_questions ?? 0),
+        correctCount: Number(attempt.correct_count ?? 0),
+        incorrectCount: Number(attempt.incorrect_count ?? 0),
+        scorePercentage: Number(attempt.score_percentage ?? 0),
+        isQualified: Boolean(attempt.is_qualified),
+        completed: attempt.status === "completed",
+        unlockedNextTopicId: null,
+        activeDurationSeconds: Number(attempt.active_duration_seconds ?? 0),
+      };
+    }
+
+    if (attempt.status !== "in_progress") {
+      throw Errors.conflict("This assessment is already completed", "ATTEMPT_NOT_IN_PROGRESS");
+    }
+
+    const snapshotIds = (attempt.question_snapshot as string[]) ?? [];
+    if (!snapshotIds.includes(params.questionId)) {
+      throw new DomainError(
+        "QUESTION_NOT_IN_ATTEMPT",
+        "Question does not belong to this attempt",
+        400
+      );
+    }
+
+    const totalQuestions = Number(attempt.total_questions);
+    let prevCorrect = 0;
+    for (const r of existingAttemptResponsesSnap.docs) {
+      if (r.data().is_correct) prevCorrect++;
+    }
+
+    const answeredCount = existingAttemptResponsesSnap.size + 1;
+    const correctCount = prevCorrect + (isCorrect ? 1 : 0);
+    const incorrectCount = answeredCount - correctCount;
+    const runningScore = calculatePercentage(correctCount, answeredCount);
+    const finalScore = calculatePercentage(correctCount, totalQuestions);
+    const completedNow = answeredCount >= totalQuestions;
+    const now = new Date().toISOString();
+
+    if (!completedNow) {
+      // Incomplete attempt: update running score ONLY; NEVER mutate progression or unlocks
+      tx.set(responseRef, {
+        attempt_id: params.attemptId,
+        question_id: params.questionId,
+        student_id: params.studentId,
+        submitted_answer: params.answer,
+        is_correct: isCorrect,
+        time_spent_seconds: Math.max(0, params.timeSpentSeconds),
+        idempotency_key: params.idempotencyKey ?? null,
+        answered_at: now,
+      });
+
+      tx.update(attemptRef, {
+        answered_count: answeredCount,
+        correct_count: correctCount,
+        incorrect_count: incorrectCount,
+        score_percentage: runningScore,
+        last_heartbeat_at: now,
+      });
+
+      return {
+        alreadyRecorded: false,
+        isCorrect,
+        attemptStatus: "in_progress",
+        answeredCount,
+        totalQuestions,
+        correctCount,
+        incorrectCount,
+        scorePercentage: runningScore,
+        isQualified: false,
+        completed: false,
+        unlockedNextTopicId: null,
+        activeDurationSeconds: Number(attempt.active_duration_seconds ?? 0),
+      };
+    }
+
+    // Final question submitted: read everything needed before writing completion + progression
+    const subjectId = attempt.subject_id as string;
+    const topicId = attempt.topic_id as string;
+    const topicRef = db.collection("topics").doc(topicId);
+    const topicProgressRef = db
+      .collection("student_topic_progress")
+      .doc(`${params.studentId}__${topicId}`);
+    const subjectProgressRef = db
+      .collection("student_subject_progress")
+      .doc(`${params.studentId}__${subjectId}`);
+
+    const [
+      topicSnap,
+      priorCompletedSnap,
+      subjectTopicsSnap,
+      subjectUnlocksSnap,
+      subjectTopicProgressSnap,
+    ] = await Promise.all([
+      tx.get(topicRef),
+      tx.get(
+        db
+          .collection("assessment_attempts")
+          .where("student_id", "==", params.studentId)
+          .where("topic_id", "==", topicId)
+          .where("status", "==", "completed")
+      ),
+      tx.get(
+        db
+          .collection("topics")
+          .where("subject_id", "==", subjectId)
+          .where("is_published", "==", true)
+      ),
+      tx.get(
+        db
+          .collection("permanent_topic_unlocks")
+          .where("student_id", "==", params.studentId)
+          .where("subject_id", "==", subjectId)
+      ),
+      tx.get(
+        db
+          .collection("student_topic_progress")
+          .where("student_id", "==", params.studentId)
+          .where("subject_id", "==", subjectId)
+      ),
+    ]);
+
+    const threshold = Number(topicSnap.data()?.mastery_threshold ?? 90);
+    const qualified = finalScore >= threshold;
+
+    const currentTopicOrder = Number(topicSnap.data()?.display_order ?? 1);
+    const sortedSubjectTopics = subjectTopicsSnap.docs
+      .map((d) => ({ id: d.id, display_order: Number(d.data().display_order ?? 1) }))
+      .sort((a, b) => a.display_order - b.display_order);
+
+    const nextTopic = sortedSubjectTopics.find((t) => t.display_order > currentTopicOrder) ?? null;
+
+    let unlockedNextTopicId: string | null = null;
+    let nextTopicUnlockRef: FirebaseFirestore.DocumentReference | null = null;
+    let nextTopicAlreadyUnlocked = false;
+
+    if (qualified && nextTopic) {
+      nextTopicUnlockRef = db
+        .collection("permanent_topic_unlocks")
+        .doc(`${params.studentId}__${nextTopic.id}`);
+      const nextUnlockSnap = await tx.get(nextTopicUnlockRef);
+      nextTopicAlreadyUnlocked = nextUnlockSnap.exists;
+      unlockedNextTopicId = nextTopic.id;
+    }
+
+    // Compute historical aggregates across all completed attempts including this one
+    const allScores = [
+      ...priorCompletedSnap.docs.map((d) => Number(d.data().score_percentage ?? 0)),
+      finalScore,
+    ];
+    const bestScore = Math.max(...allScores);
+    const avgScore =
+      Math.round((allScores.reduce((sum, s) => sum + s, 0) / allScores.length) * 100) / 100;
+    const totalTopicTime =
+      priorCompletedSnap.docs.reduce(
+        (sum, d) => sum + Number(d.data().active_duration_seconds ?? 0),
+        0
+      ) + Number(attempt.active_duration_seconds ?? 0);
+
+    // Perform atomic writes
+    tx.set(responseRef, {
+      attempt_id: params.attemptId,
+      question_id: params.questionId,
+      student_id: params.studentId,
+      submitted_answer: params.answer,
+      is_correct: isCorrect,
+      time_spent_seconds: Math.max(0, params.timeSpentSeconds),
+      idempotency_key: params.idempotencyKey ?? null,
+      answered_at: now,
+    });
+
+    tx.update(attemptRef, {
+      status: "completed",
+      answered_count: answeredCount,
+      correct_count: correctCount,
+      incorrect_count: incorrectCount,
+      score_percentage: finalScore,
+      is_qualified: qualified,
+      completed_at: now,
+      last_heartbeat_at: now,
+    });
+
+    const lockRef = db
+      .collection("student_topic_locks")
+      .doc(`${params.studentId}__${topicId}`);
+    tx.set(
+      lockRef,
+      {
+        student_id: params.studentId,
+        topic_id: topicId,
+        active_attempt_id: null,
+        updated_at: now,
+      },
+      { merge: true }
+    );
+
+    // RULE A: Latest completed attempt determines latest_qualified
+    tx.set(
+      topicProgressRef,
+      {
+        student_id: params.studentId,
+        subject_id: subjectId,
+        topic_id: topicId,
+        latest_completed_attempt_id: params.attemptId,
+        latest_score: finalScore,
+        latest_qualified: qualified,
+        best_score: bestScore,
+        average_score: avgScore,
+        completed_attempts_count: allScores.length,
+        total_time_seconds: totalTopicTime,
+        last_activity_at: now,
+        updated_at: now,
+      },
+      { merge: true }
+    );
+
+    // RULE C: Permanent unlock for next topic when qualified (never revokes prior unlocks)
+    if (qualified && nextTopic && nextTopicUnlockRef && !nextTopicAlreadyUnlocked) {
+      tx.set(nextTopicUnlockRef, {
+        student_id: params.studentId,
+        subject_id: subjectId,
+        topic_id: nextTopic.id,
+        unlocked_by_attempt_id: params.attemptId,
+        unlock_source: "mastery_earned",
+        unlocked_at: now,
+      });
+    }
+
+    // Refresh subject progress summary
+    const masteredMap = new Map<string, { qualified: boolean; score: number; time: number }>();
+    for (const d of subjectTopicProgressSnap.docs) {
+      const data = d.data();
+      masteredMap.set(data.topic_id as string, {
+        qualified: Boolean(data.latest_qualified),
+        score: Number(data.latest_score ?? 0),
+        time: Number(data.total_time_seconds ?? 0),
+      });
+    }
+    masteredMap.set(topicId, {
+      qualified,
+      score: finalScore,
+      time: totalTopicTime,
+    });
+
+    const unlockedTopicIdSet = new Set(
+      subjectUnlocksSnap.docs.map((d) => String(d.data().topic_id))
+    );
+    if (qualified && nextTopic) {
+      unlockedTopicIdSet.add(nextTopic.id);
+    }
+    const unlockedCount = sortedSubjectTopics.filter(
+      (t, idx) => idx === 0 || unlockedTopicIdSet.has(t.id)
+    ).length;
+    const masteredCount = Array.from(masteredMap.values()).filter((v) => v.qualified).length;
+    const topicScores = Array.from(masteredMap.values()).map((v) => v.score);
+    const subjectLatestAvg =
+      topicScores.length > 0
+        ? Math.round((topicScores.reduce((s, n) => s + n, 0) / topicScores.length) * 100) / 100
+        : null;
+    const subjectTime = Array.from(masteredMap.values()).reduce((s, v) => s + v.time, 0);
+
+    tx.set(
+      subjectProgressRef,
+      {
+        student_id: params.studentId,
+        subject_id: subjectId,
+        total_topics_count: sortedSubjectTopics.length,
+        unlocked_topics_count: unlockedCount,
+        mastered_topics_count: masteredCount,
+        latest_average_score: subjectLatestAvg,
+        total_time_seconds: subjectTime,
+        updated_at: now,
+      },
+      { merge: true }
+    );
+
+    return {
+      alreadyRecorded: false,
+      isCorrect,
+      attemptStatus: "completed",
+      answeredCount,
+      totalQuestions,
+      correctCount,
+      incorrectCount,
+      scorePercentage: finalScore,
+      isQualified: qualified,
+      completed: true,
+      unlockedNextTopicId,
+      activeDurationSeconds: Number(attempt.active_duration_seconds ?? 0),
+    };
+  });
+}
+
+export async function getAttemptSummaryForStudent(studentId: string, attemptId: string) {
+  const db = getAdminDb();
+  const attemptSnap = await db.collection("assessment_attempts").doc(attemptId).get();
+  if (!attemptSnap.exists || attemptSnap.data()?.student_id !== studentId) {
+    return null;
+  }
+
+  const attempt = attemptSnap.data()!;
+  const snapshotIds = (attempt.question_snapshot as string[]) ?? [];
+
+  const [questions, responsesSnap, topicSnap, subjectSnap] = await Promise.all([
+    attempt.status === "in_progress" ? fetchSanitizedQuestionsByIds(snapshotIds) : Promise.resolve([]),
+    db.collection("assessment_responses").where("attempt_id", "==", attemptId).get(),
+    db.collection("topics").doc(attempt.topic_id as string).get(),
+    db.collection("subjects").doc(attempt.subject_id as string).get(),
+  ]);
+
+  let nextTopic: { id: string; title: string; isUnlocked: boolean } | null = null;
+  if (topicSnap.exists) {
+    const currOrder = Number(topicSnap.data()?.display_order ?? 1);
+    const subjectTopicsSnap = await db
+      .collection("topics")
+      .where("subject_id", "==", attempt.subject_id)
+      .where("is_published", "==", true)
+      .get();
+
+    const nextDoc = subjectTopicsSnap.docs
+      .filter((d) => Number(d.data().display_order ?? 0) > currOrder)
+      .sort((a, b) => Number(a.data().display_order) - Number(b.data().display_order))[0];
+
+    if (nextDoc) {
+      const unlockSnap = await db
+        .collection("permanent_topic_unlocks")
+        .doc(`${studentId}__${nextDoc.id}`)
+        .get();
+      nextTopic = {
+        id: nextDoc.id,
+        title: nextDoc.data().title as string,
+        isUnlocked: unlockSnap.exists,
+      };
+    }
+  }
+
+  return {
+    attemptId: attemptSnap.id,
+    subjectId: attempt.subject_id as string,
+    topicId: attempt.topic_id as string,
+    attemptNumber: Number(attempt.attempt_number),
+    status: attempt.status as string,
+    totalQuestions: Number(attempt.total_questions),
+    answeredCount: Number(attempt.answered_count ?? 0),
+    correctCount: Number(attempt.correct_count ?? 0),
+    incorrectCount: Number(attempt.incorrect_count ?? 0),
+    scorePercentage: Number(attempt.score_percentage ?? 0),
+    isQualified: Boolean(attempt.is_qualified),
+    startedAt: attempt.started_at as string,
+    completedAt: (attempt.completed_at as string | null) ?? null,
+    activeDurationSeconds: Number(attempt.active_duration_seconds ?? 0),
+    topic: topicSnap.exists
+      ? {
+          id: topicSnap.id,
+          title: topicSnap.data()!.title as string,
+          masteryThreshold: Number(topicSnap.data()!.mastery_threshold ?? 90),
+          subjectTitle: (subjectSnap.data()?.title as string) ?? "",
+        }
+      : null,
+    nextTopic,
+    questions,
+    responses: responsesSnap.docs
+      .map((r) => ({
+        questionId: r.data().question_id as string,
+        isCorrect: Boolean(r.data().is_correct),
+        answeredAt: String(r.data().answered_at ?? ""),
+      }))
+      .sort((a, b) => a.answeredAt.localeCompare(b.answeredAt)),
+  };
+}
+
+export interface StudentTopicSummary {
+  id: string;
+  subjectId: string;
+  title: string;
+  description: string;
+  displayOrder: number;
+  masteryThreshold: number;
+  state: TopicState;
+  permanentlyUnlocked: boolean;
+  hasActiveQuestionSet: boolean;
+  latestScore: number | null;
+  latestQualified: boolean;
+  bestScore: number | null;
+  averageScore: number | null;
+  completedAttemptsCount: number;
+  totalTimeSeconds: number;
+}
+
+export async function getStudentCurriculumWithProgress(studentId: string) {
+  const db = getAdminDb();
+
+  const [subjectsSnap, topicsSnap, setsSnap, unlocksSnap, progressSnap, inProgressSnap] =
+    await Promise.all([
+      db.collection("subjects").where("is_published", "==", true).get(),
+      db.collection("topics").where("is_published", "==", true).get(),
+      db
+        .collection("question_sets")
+        .where("is_published", "==", true)
+        .where("is_active", "==", true)
+        .get(),
+      db.collection("permanent_topic_unlocks").where("student_id", "==", studentId).get(),
+      db.collection("student_topic_progress").where("student_id", "==", studentId).get(),
+      db
+        .collection("assessment_attempts")
+        .where("student_id", "==", studentId)
+        .where("status", "==", "in_progress")
+        .get(),
+    ]);
+
+  const activeSetTopicIds = new Set(setsSnap.docs.map((s) => s.data().topic_id as string));
+  const unlockSet = new Set(unlocksSnap.docs.map((u) => u.data().topic_id as string));
+  const inProgressTopicIds = new Set(inProgressSnap.docs.map((a) => a.data().topic_id as string));
+  const progressByTopic = new Map(
+    progressSnap.docs.map((p) => [p.data().topic_id as string, p.data()])
+  );
+
+  const topicsBySubjectRaw = new Map<
+    string,
+    { id: string; data: FirebaseFirestore.DocumentData }[]
+  >();
+
+  for (const t of topicsSnap.docs) {
+    const sid = t.data().subject_id as string;
+    const arr = topicsBySubjectRaw.get(sid) ?? [];
+    arr.push({ id: t.id, data: t.data() });
+    topicsBySubjectRaw.set(sid, arr);
+  }
+
+  const subjects = subjectsSnap.docs
+    .map((d) => ({ id: d.id, data: d.data() }))
+    .sort((a, b) => Number(a.data.display_order ?? 1) - Number(b.data.display_order ?? 1));
+
+  return subjects.map((s) => {
+    const rawTopics = (topicsBySubjectRaw.get(s.id) ?? []).sort(
+      (a, b) => Number(a.data.display_order ?? 1) - Number(b.data.display_order ?? 1)
+    );
+
+    const topics: StudentTopicSummary[] = rawTopics.map((t, index) => {
+      const isFirst = index === 0;
+      const hasUnlock = unlockSet.has(t.id);
+      const prog = progressByTopic.get(t.id);
+      const latestScore =
+        prog?.latest_score !== null && prog?.latest_score !== undefined
+          ? Number(prog.latest_score)
+          : null;
+      const latestQualified = Boolean(prog?.latest_qualified ?? false);
+
+      const state = resolveTopicState({
+        isFirstTopicInSubject: isFirst,
+        hasPermanentUnlock: hasUnlock,
+        hasInProgressAttempt: inProgressTopicIds.has(t.id),
+        latestCompletedScore: latestScore,
+        latestQualified,
+      });
+
+      return {
+        id: t.id,
+        subjectId: s.id,
+        title: t.data.title as string,
+        description: (t.data.description as string) ?? "",
+        displayOrder: Number(t.data.display_order ?? 1),
+        masteryThreshold: Number(t.data.mastery_threshold ?? 90),
+        state,
+        permanentlyUnlocked: isFirst || hasUnlock,
+        hasActiveQuestionSet: activeSetTopicIds.has(t.id),
+        latestScore,
+        latestQualified,
+        bestScore:
+          prog?.best_score !== null && prog?.best_score !== undefined
+            ? Number(prog.best_score)
+            : null,
+        averageScore:
+          prog?.average_score !== null && prog?.average_score !== undefined
+            ? Number(prog.average_score)
+            : null,
+        completedAttemptsCount: Number(prog?.completed_attempts_count ?? 0),
+        totalTimeSeconds: Number(prog?.total_time_seconds ?? 0),
+      };
+    });
+
+    const masteredCount = topics.filter((t) => t.latestQualified).length;
+    const unlockedCount = topics.filter((t) => t.permanentlyUnlocked).length;
+
+    return {
+      id: s.id,
+      title: s.data.title as string,
+      slug: s.data.slug as string,
+      description: (s.data.description as string) ?? "",
+      displayOrder: Number(s.data.display_order ?? 1),
+      totalTopics: topics.length,
+      unlockedTopics: unlockedCount,
+      masteredTopics: masteredCount,
+      topics,
+    };
+  });
+}

@@ -1,0 +1,226 @@
+"use client";
+
+import React from "react";
+import Image from "next/image";
+import { Check } from "lucide-react";
+import { MathText } from "@/components/math/MathText";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Badge } from "@/components/ui/badge";
+import { cn } from "@/lib/utils/cn";
+import type { SanitizedQuestionDTO, SubmittedAnswerPayload } from "@/types/domain";
+
+interface QuestionRendererProps {
+  question: SanitizedQuestionDTO;
+  disabled?: boolean;
+  selectedOptionId: string;
+  onSelectOption: (id: string) => void;
+  textAnswer: string;
+  onChangeTextAnswer: (val: string) => void;
+  numericValue: string;
+  onChangeNumericValue: (val: string) => void;
+  unitValue: string;
+  onChangeUnitValue: (val: string) => void;
+  onEnterSubmit?: () => void;
+}
+
+export function buildAnswerPayload(
+  question: SanitizedQuestionDTO,
+  state: {
+    selectedOptionId: string;
+    textAnswer: string;
+    numericValue: string;
+    unitValue: string;
+  }
+): SubmittedAnswerPayload | null {
+  if (question.question_type === "mcq") {
+    if (!state.selectedOptionId) return null;
+    return { questionType: "mcq", selectedOptionId: state.selectedOptionId };
+  }
+  if (question.question_type === "short_answer") {
+    if (!state.textAnswer.trim()) return null;
+    return { questionType: "short_answer", textAnswer: state.textAnswer };
+  }
+  if (!state.numericValue.trim()) return null;
+  return {
+    questionType: "numerical",
+    numericValue: state.numericValue,
+    unit: state.unitValue.trim() || undefined,
+  };
+}
+
+const DIFFICULTY_VARIANT: Record<string, "success" | "secondary" | "warning"> = {
+  easy: "success",
+  medium: "secondary",
+  hard: "warning",
+};
+
+export function QuestionRenderer({
+  question,
+  disabled = false,
+  selectedOptionId,
+  onSelectOption,
+  textAnswer,
+  onChangeTextAnswer,
+  numericValue,
+  onChangeNumericValue,
+  unitValue,
+  onChangeUnitValue,
+  onEnterSubmit,
+}: QuestionRendererProps) {
+  function handleInputKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
+    if (e.key === "Enter" && !disabled && onEnterSubmit) {
+      e.preventDefault();
+      onEnterSubmit();
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center gap-2">
+        <Badge variant="outline" className="capitalize">
+          {question.question_type.replace("_", " ")}
+        </Badge>
+        <Badge
+          variant={DIFFICULTY_VARIANT[question.difficulty] ?? "secondary"}
+          className="capitalize"
+        >
+          {question.difficulty}
+        </Badge>
+      </div>
+
+      <div className="text-base sm:text-[1.125rem] font-medium leading-[1.65] tracking-[-0.01em] text-foreground">
+        <MathText text={question.prompt_markdown} />
+      </div>
+
+      {question.images.length > 0 && (
+        <div className="grid gap-3 sm:grid-cols-2">
+          {question.images.map((img) => (
+            <figure
+              key={img.id}
+              className="overflow-hidden rounded-xl border border-border/90 bg-secondary/35 p-3"
+            >
+              <div className="relative aspect-video w-full">
+                <Image
+                  src={img.public_url}
+                  alt={img.alt_text || "Question illustration"}
+                  fill
+                  unoptimized
+                  sizes="(max-width: 768px) 100vw, 50vw"
+                  className="object-contain"
+                />
+              </div>
+              {img.alt_text && (
+                <figcaption className="mt-2 text-center text-xs text-muted-foreground">
+                  {img.alt_text}
+                </figcaption>
+              )}
+            </figure>
+          ))}
+        </div>
+      )}
+
+      {question.question_type === "mcq" && (
+        <div className="space-y-2.5" role="radiogroup" aria-label="Answer options">
+          {question.options.map((opt) => {
+            const active = selectedOptionId === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                disabled={disabled}
+                onClick={() => onSelectOption(opt.id)}
+                className={cn(
+                  "group flex w-full items-start gap-3.5 rounded-xl border p-4 text-left transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 cursor-pointer",
+                  active
+                    ? "border-primary bg-accent/85 shadow-[0_0_0_1px_var(--color-primary)]"
+                    : "border-border bg-card hover:border-slate-300 hover:bg-secondary/50",
+                  disabled && "cursor-not-allowed opacity-75"
+                )}
+              >
+                <span
+                  className={cn(
+                    "flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border text-xs font-semibold transition-colors",
+                    active
+                      ? "border-primary bg-primary text-primary-foreground"
+                      : "border-border bg-secondary text-foreground group-hover:border-slate-300"
+                  )}
+                >
+                  {opt.option_label}
+                </span>
+                <span className="flex-1 pt-0.5 text-sm sm:text-base leading-relaxed text-foreground">
+                  <MathText text={opt.option_text} />
+                </span>
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    "mt-1 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border transition-all",
+                    active
+                      ? "border-primary bg-primary text-primary-foreground"
+                      : "border-slate-300 bg-transparent"
+                  )}
+                >
+                  {active && <Check className="h-3 w-3 stroke-[3]" />}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {question.question_type === "short_answer" && (
+        <div className="space-y-2">
+          <Label htmlFor="short-answer-input">Your Answer</Label>
+          <Input
+            id="short-answer-input"
+            value={textAnswer}
+            disabled={disabled}
+            onChange={(e) => onChangeTextAnswer(e.target.value)}
+            onKeyDown={handleInputKeyDown}
+            placeholder="Type your concise answer..."
+            autoComplete="off"
+            className="h-11 text-base"
+          />
+        </div>
+      )}
+
+      {question.question_type === "numerical" && (
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div className="space-y-2">
+            <Label htmlFor="numeric-value-input">Numerical Value</Label>
+            <Input
+              id="numeric-value-input"
+              type="text"
+              inputMode="decimal"
+              value={numericValue}
+              disabled={disabled}
+              onChange={(e) => onChangeNumericValue(e.target.value)}
+              onKeyDown={handleInputKeyDown}
+              placeholder="e.g. 9.81"
+              autoComplete="off"
+              className="h-11 font-mono text-base"
+            />
+          </div>
+          {question.requires_unit && (
+            <div className="space-y-2">
+              <Label htmlFor="numeric-unit-input">Unit (Required)</Label>
+              <Input
+                id="numeric-unit-input"
+                type="text"
+                value={unitValue}
+                disabled={disabled}
+                onChange={(e) => onChangeUnitValue(e.target.value)}
+                onKeyDown={handleInputKeyDown}
+                placeholder="e.g. m/s^2"
+                autoComplete="off"
+                className="h-11 font-mono text-base"
+              />
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

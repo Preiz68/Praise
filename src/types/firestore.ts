@@ -1,0 +1,108 @@
+export interface FirestoreProfileDoc {
+  email?: string;
+  full_name?: string;
+  role?: "student" | "admin";
+  is_active?: boolean;
+  avatar_url?: string | null;
+  last_active_at?: string | null;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface FirestoreSubjectDoc {
+  title?: string;
+  slug?: string;
+  description?: string;
+  display_order?: number;
+  is_published?: boolean;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface FirestoreTopicDoc {
+  subject_id?: string;
+  title?: string;
+  description?: string;
+  display_order?: number;
+  is_published?: boolean;
+  mastery_threshold?: number;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface FirestoreQuestionSetDoc {
+  topic_id?: string;
+  title?: string;
+  description?: string;
+  is_active?: boolean;
+  is_published?: boolean;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface FirestoreQuestionDoc {
+  question_set_id?: string;
+  practice_question_set_id?: string;
+  question_type?: string;
+  prompt_markdown?: string;
+  difficulty?: string;
+  display_order?: number;
+  status?: string;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface FirestoreAttemptDoc {
+  student_id?: string;
+  subject_id?: string;
+  topic_id?: string;
+  question_set_id?: string;
+  attempt_number?: number;
+  status?: string;
+  total_questions?: number;
+  answered_count?: number;
+  correct_count?: number;
+  incorrect_count?: number;
+  score_percentage?: number;
+  is_qualified?: boolean;
+  started_at?: string;
+  completed_at?: string | null;
+  active_duration_seconds?: number;
+  created_at?: string;
+}
+
+export interface FirestorePracticeSetDoc {
+  subject_id?: string;
+  topic_id?: string | null;
+  title?: string;
+  description?: string;
+  is_published?: boolean;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface FirestorePracticeAttemptDoc {
+  student_id?: string;
+  subject_id?: string;
+  topic_id?: string | null;
+  practice_question_set_id?: string | null;
+  status?: string;
+  total_questions?: number;
+  answered_count?: number;
+  correct_count?: number;
+  incorrect_count?: number;
+  score_percentage?: number;
+  started_at?: string;
+  completed_at?: string | null;
+  active_duration_seconds?: number;
+  created_at?: string;
+}
+
+export interface FirestoreUnlockDoc {
+  student_id?: string;
+  subject_id?: string;
+  topic_id?: string;
+  unlocked_by_attempt_id?: string | null;
+  unlock_source?: string;
+  unlocked_at?: string;
+}
