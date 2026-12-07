@@ -4,6 +4,18 @@ import { getFirestore, type Firestore } from "firebase-admin/firestore";
 
 let cachedAdminApp: App | null = null;
 
+export function normalizeFirebasePrivateKey(raw: string | undefined): string | undefined {
+  if (!raw) return undefined;
+  let cleaned = raw.trim();
+  if (
+    (cleaned.startsWith('"') && cleaned.endsWith('"')) ||
+    (cleaned.startsWith("'") && cleaned.endsWith("'"))
+  ) {
+    cleaned = cleaned.slice(1, -1);
+  }
+  return cleaned.replace(/\\r\\n/g, "\n").replace(/\\n/g, "\n").replace(/\r\n/g, "\n");
+}
+
 function getAdminApp(): App {
   if (typeof window !== "undefined") {
     throw new Error("SECURITY VIOLATION: Firebase Admin SDK cannot be used in browser");
@@ -15,10 +27,11 @@ function getAdminApp(): App {
     return cachedAdminApp;
   }
 
-  const projectId =
-    process.env.FIREBASE_PROJECT_ID ?? process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID;
-  const clientEmail = process.env.FIREBASE_CLIENT_EMAIL;
-  const privateKey = process.env.FIREBASE_PRIVATE_KEY?.replace(/\\n/g, "\n");
+  const projectId = (
+    process.env.FIREBASE_PROJECT_ID ?? process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID
+  )?.trim();
+  const clientEmail = process.env.FIREBASE_CLIENT_EMAIL?.trim();
+  const privateKey = normalizeFirebasePrivateKey(process.env.FIREBASE_PRIVATE_KEY);
 
   if (!projectId || !clientEmail || !privateKey) {
     throw new Error(
