@@ -3,6 +3,7 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
+import { useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { signInWithEmailAndPassword, signOut } from "firebase/auth";
@@ -23,14 +24,23 @@ type LoginValues = z.infer<typeof loginSchema>;
 
 function LoginForm() {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const searchParams = useSearchParams();
   const errorParam = searchParams.get("error");
+  const registeredParam = searchParams.get("registered");
   const nextPath = searchParams.get("next");
 
   const [showPassword, setShowPassword] = useState(false);
   const [serverError, setServerError] = useState<string | null>(
     errorParam === "account_inactive"
       ? "Your account has been deactivated by an administrator."
+      : errorParam === "session_expired"
+        ? "Your session expired. Please sign in again."
+        : null
+  );
+  const [infoBanner] = useState<string | null>(
+    registeredParam === "1"
+      ? "Your account was created! Please sign in below to continue."
       : null
   );
 
@@ -51,7 +61,7 @@ function LoginForm() {
         values.email.toLowerCase(),
         values.password
       );
-      const idToken = await credential.user.getIdToken();
+      const idToken = await credential.user.getIdToken(true);
 
       const res = await fetch("/api/auth/session", {
         method: "POST",
@@ -59,28 +69,32 @@ function LoginForm() {
         body: JSON.stringify({ idToken }),
       });
 
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        await signOut(auth);
+        await signOut(auth).catch(() => {});
         setServerError(data.error ?? "Unable to establish session.");
         return;
       }
 
+      queryClient.clear();
       const defaultTarget = data.role === "admin" ? "/admin" : "/dashboard";
-      router.push(sanitizeRedirectPath(nextPath, defaultTarget));
+      router.replace(sanitizeRedirectPath(nextPath, defaultTarget));
       router.refresh();
     } catch (err) {
       const code = (err as { code?: string } | null)?.code;
       if (
         code === "auth/invalid-credential" ||
         code === "auth/wrong-password" ||
-        code === "auth/user-not-found"
+        code === "auth/user-not-found" ||
+        code === "auth/invalid-email"
       ) {
         setServerError("Invalid email address or password.");
       } else if (code === "auth/user-disabled") {
         setServerError("Your account has been deactivated by an administrator.");
       } else if (code === "auth/too-many-requests") {
         setServerError("Too many failed sign-in attempts. Please wait a moment and try again.");
+      } else if (code === "auth/network-request-failed") {
+        setServerError("Network connection error while contacting authentication servers. Please retry.");
       } else {
         setServerError("Unable to sign in right now. Please check your credentials and retry.");
       }
@@ -91,10 +105,12 @@ function LoginForm() {
     <FadeSlideIn className="w-full max-w-md space-y-5">
       <div className="flex justify-center">
         <Link href="/" className="inline-flex items-center gap-2.5 group">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-primary text-primary-foreground text-sm font-bold shadow-[0_2px_8px_rgb(26_86_219/0.3)] transition-transform group-hover:scale-[1.03]">
-            M
-          </div>
-          <span className="text-base font-semibold tracking-[-0.02em] text-foreground">
+          <img
+            src="/icons/icon.svg"
+            alt="MasteryGate"
+            className="h-9 w-9 rounded-xl shadow-[0_2px_8px_rgb(12_110_92/0.3)] transition-transform group-hover:scale-[1.03]"
+          />
+          <span className="text-base font-bold tracking-[-0.02em] text-foreground">
             MasteryGate
           </span>
         </Link>
@@ -106,6 +122,11 @@ function LoginForm() {
           <CardDescription>Access your learning dashboard and structured assessments.</CardDescription>
         </CardHeader>
         <CardContent>
+          {infoBanner && !serverError && (
+            <Alert className="mb-4 border-emerald-200 bg-emerald-50 text-emerald-900">
+              {infoBanner}
+            </Alert>
+          )}
           {serverError && (
             <Alert variant="destructive" className="mb-4">
               {serverError}
@@ -166,7 +187,10 @@ function LoginForm() {
 
           <p className="mt-5 text-center text-sm text-muted-foreground">
             New student?{" "}
-            <Link href="/register" className="font-semibold text-primary hover:underline">
+            <Link
+              href={nextPath ? `/register?next=${encodeURIComponent(nextPath)}` : "/register"}
+              className="font-semibold text-primary hover:underline"
+            >
               Create an account
             </Link>
           </p>
@@ -186,7 +210,7 @@ export default function LoginPage() {
     <div className="relative flex min-h-screen items-center justify-center bg-background px-4 py-12">
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed inset-0 -z-10 bg-[radial-gradient(ellipse_60%_50%_at_50%_0%,rgba(26,86,219,0.08),transparent)]"
+        className="pointer-events-none fixed inset-0 -z-10 bg-[radial-gradient(ellipse_60%_50%_at_50%_0%,rgba(12,110,92,0.10),transparent)]"
       />
       <React.Suspense
         fallback={

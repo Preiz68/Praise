@@ -41,7 +41,9 @@ export const POST = createPublicRoute(
         updated_at: now,
       });
 
-      const customToken = await adminAuth.createCustomToken(userRecord.uid);
+      const customToken = await adminAuth.createCustomToken(userRecord.uid, {
+        role: "student",
+      });
 
       return NextResponse.json(
         {

@@ -2,25 +2,32 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
+import { useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { signInWithCustomToken } from "firebase/auth";
+import { signInWithCustomToken, signOut } from "firebase/auth";
 import { Eye, EyeOff, Loader2, ShieldCheck, UserPlus } from "lucide-react";
 import { registerSchema } from "@/lib/validation/schemas";
 import { getFirebaseClientAuth } from "@/lib/firebase/client";
+import { sanitizeRedirectPath } from "@/lib/security/redirect";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { Alert } from "@/components/ui/alert";
+import { Skeleton } from "@/components/ui/skeleton";
 import { FadeSlideIn } from "@/components/motion/MotionPrimitives";
 import type { z } from "zod";
 
 type RegisterValues = z.infer<typeof registerSchema>;
 
-export default function RegisterPage() {
+function RegisterForm() {
   const router = useRouter();
+  const queryClient = useQueryClient();
+  const searchParams = useSearchParams();
+  const nextPath = searchParams.get("next");
+
   const [serverError, setServerError] = useState<string | null>(null);
   const [showPassword, setShowPassword] = useState(false);
 
@@ -34,6 +41,7 @@ export default function RegisterPage() {
 
   async function onSubmit(values: RegisterValues) {
     setServerError(null);
+    let accountCreated = false;
     try {
       const res = await fetch("/api/auth/register", {
         method: "POST",
@@ -41,48 +49,54 @@ export default function RegisterPage() {
         body: JSON.stringify(values),
       });
 
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setServerError(data.error ?? "Registration failed.");
         return;
       }
 
+      accountCreated = true;
+
       if (data.customToken) {
         const auth = getFirebaseClientAuth();
         const cred = await signInWithCustomToken(auth, data.customToken);
-        const idToken = await cred.user.getIdToken();
+        const idToken = await cred.user.getIdToken(true);
         const sessionRes = await fetch("/api/auth/session", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ idToken }),
         });
         if (!sessionRes.ok) {
-          router.push("/login");
+          await signOut(auth).catch(() => {});
+          router.replace("/login?registered=1");
         } else {
-          router.push("/dashboard");
+          queryClient.clear();
+          router.replace(sanitizeRedirectPath(nextPath, "/dashboard"));
         }
       } else {
-        router.push("/login");
+        router.replace("/login?registered=1");
       }
       router.refresh();
     } catch {
+      if (accountCreated) {
+        router.replace("/login?registered=1");
+        router.refresh();
+        return;
+      }
       setServerError("Network error while creating your account. Please try again.");
     }
   }
 
   return (
-    <div className="relative flex min-h-screen items-center justify-center bg-background px-4 py-12">
-      <div
-        aria-hidden="true"
-        className="pointer-events-none fixed inset-0 -z-10 bg-[radial-gradient(ellipse_60%_50%_at_50%_0%,rgba(26,86,219,0.08),transparent)]"
-      />
-      <FadeSlideIn className="w-full max-w-md space-y-5">
+    <FadeSlideIn className="w-full max-w-md space-y-5">
         <div className="flex justify-center">
           <Link href="/" className="inline-flex items-center gap-2.5 group">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-primary text-primary-foreground text-sm font-bold shadow-[0_2px_8px_rgb(26_86_219/0.3)] transition-transform group-hover:scale-[1.03]">
-              M
-            </div>
-            <span className="text-base font-semibold tracking-[-0.02em] text-foreground">
+            <img
+              src="/icons/icon.svg"
+              alt="MasteryGate"
+              className="h-9 w-9 rounded-xl shadow-[0_2px_8px_rgb(12_110_92/0.3)] transition-transform group-hover:scale-[1.03]"
+            />
+            <span className="text-base font-bold tracking-[-0.02em] text-foreground">
               MasteryGate
             </span>
           </Link>
@@ -182,7 +196,10 @@ export default function RegisterPage() {
 
             <p className="mt-5 text-center text-sm text-muted-foreground">
               Already have an account?{" "}
-              <Link href="/login" className="font-semibold text-primary hover:underline">
+              <Link
+                href={nextPath ? `/login?next=${encodeURIComponent(nextPath)}` : "/login"}
+                className="font-semibold text-primary hover:underline"
+              >
                 Sign in
               </Link>
             </p>
@@ -194,6 +211,26 @@ export default function RegisterPage() {
           90% latest-attempt mastery · Permanent topic unlocks
         </p>
       </FadeSlideIn>
+  );
+}
+
+export default function RegisterPage() {
+  return (
+    <div className="relative flex min-h-screen items-center justify-center bg-background px-4 py-12">
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 -z-10 bg-[radial-gradient(ellipse_60%_50%_at_50%_0%,rgba(12,110,92,0.10),transparent)]"
+      />
+      <React.Suspense
+        fallback={
+          <div className="w-full max-w-md space-y-4">
+            <Skeleton className="mx-auto h-9 w-36" />
+            <Skeleton className="h-[410px] w-full rounded-2xl" />
+          </div>
+        }
+      >
+        <RegisterForm />
+      </React.Suspense>
     </div>
   );
 }

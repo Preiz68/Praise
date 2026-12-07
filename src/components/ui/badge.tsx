@@ -8,8 +8,9 @@ const badgeVariants = cva(
     variants: {
       variant: {
         default: "border-primary/15 bg-accent text-accent-foreground",
+        spark: "border-[#d95f2b]/25 bg-[#fdf1eb] text-[#b4481a]",
         secondary: "border-border/80 bg-secondary text-secondary-foreground",
-        success: "border-emerald-200/90 bg-emerald-50 text-emerald-700",
+        success: "border-emerald-200/90 bg-emerald-50 text-emerald-800",
         warning: "border-amber-200/90 bg-amber-50 text-amber-800",
         destructive: "border-red-200/90 bg-red-50 text-red-700",
         outline: "border-border bg-card text-muted-foreground",

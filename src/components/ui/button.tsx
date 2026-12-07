@@ -9,22 +9,24 @@ const buttonVariants = cva(
     variants: {
       variant: {
         default:
-          "bg-primary text-primary-foreground shadow-[0_1px_2px_rgb(26_86_219/0.25)] hover:bg-primary/92 hover:shadow-[0_4px_12px_rgb(26_86_219/0.22)]",
+          "bg-primary text-primary-foreground shadow-[0_1px_2px_rgb(12_110_92/0.25)] hover:bg-primary/92 hover:shadow-[0_6px_16px_rgb(12_110_92/0.24)]",
+        spark:
+          "bg-spark text-spark-foreground shadow-[0_1px_2px_rgb(217_95_43/0.25)] hover:bg-spark/92 hover:shadow-[0_6px_16px_rgb(217_95_43/0.24)]",
         destructive:
           "bg-destructive text-destructive-foreground shadow-xs hover:bg-destructive/92",
         outline:
-          "border border-border bg-card text-foreground shadow-[0_1px_1px_rgb(11_18_32/0.03)] hover:bg-secondary/80 hover:border-slate-300",
+          "border border-border bg-card text-foreground shadow-[0_1px_1px_rgb(17_28_25/0.03)] hover:bg-secondary/80 hover:border-input",
         secondary:
-          "bg-secondary text-secondary-foreground hover:bg-slate-200/80",
+          "bg-secondary text-secondary-foreground hover:bg-secondary/80",
         ghost:
           "text-foreground hover:bg-secondary/90",
         link: "text-primary underline-offset-4 hover:underline active:scale-100",
       },
       size: {
         default: "h-10 px-4 py-2",
-        sm: "h-8.5 rounded-md px-3 text-xs",
-        lg: "h-11 rounded-lg px-6 text-sm font-semibold",
-        icon: "h-9.5 w-9.5",
+        sm: "h-9 rounded-md px-3 text-xs",
+        lg: "h-11 rounded-xl px-6 text-sm font-semibold",
+        icon: "h-10 w-10",
       },
     },
     defaultVariants: {

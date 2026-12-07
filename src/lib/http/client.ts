@@ -46,10 +46,26 @@ export async function apiFetch<T>(input: string, init?: RequestInit): Promise<T>
 
   if (!res.ok) {
     const errObj = (payload ?? {}) as { error?: string; code?: string };
+    const code = errObj.code || "HTTP_ERROR";
+
+    // Automatically route expired/revoked/deactivated sessions back to login via cookie cleanup
+    if (
+      typeof window !== "undefined" &&
+      !window.location.pathname.startsWith("/login") &&
+      !window.location.pathname.startsWith("/register") &&
+      (res.status === 401 || (res.status === 403 && code === "ACCOUNT_INACTIVE"))
+    ) {
+      const reason = code === "ACCOUNT_INACTIVE" ? "account_inactive" : "session_expired";
+      const next = `${window.location.pathname}${window.location.search}`;
+      window.location.assign(
+        `/api/auth/logout?reason=${encodeURIComponent(reason)}&next=${encodeURIComponent(next)}`
+      );
+    }
+
     throw new ApiClientError(
       errObj.error || `Request failed (${res.status})`,
       res.status,
-      errObj.code || "HTTP_ERROR",
+      code,
       requestId
     );
   }

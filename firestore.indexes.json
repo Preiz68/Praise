@@ -67,6 +67,30 @@
         { "fieldPath": "student_id", "order": "ASCENDING" },
         { "fieldPath": "activity_date", "order": "DESCENDING" }
       ]
+    },
+    {
+      "collectionGroup": "competitive_ratings",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "scope_key", "order": "ASCENDING" },
+        { "fieldPath": "rating", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "competitive_period_stats",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "period_scope_key", "order": "ASCENDING" },
+        { "fieldPath": "period_rating", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "battle_challenges",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "participant_ids", "arrayConfig": "CONTAINS" },
+        { "fieldPath": "created_at", "order": "DESCENDING" }
+      ]
     }
   ],
   "fieldOverrides": []

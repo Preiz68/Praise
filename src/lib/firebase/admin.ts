@@ -3,6 +3,7 @@ import type { Auth } from "firebase-admin/auth";
 import type { Firestore } from "firebase-admin/firestore";
 
 let cachedAdminApp: App | null = null;
+let cachedAdminDb: Firestore | null = null;
 
 export function normalizeFirebasePrivateKey(raw: string | undefined): string | undefined {
   if (!raw) return undefined;
@@ -63,10 +64,28 @@ export function getAdminAuth(): Auth {
 }
 
 export function getAdminDb(): Firestore {
+  if (cachedAdminDb) return cachedAdminDb;
   // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const { getFirestore } = require("firebase-admin/firestore") as typeof import("firebase-admin/firestore");
-  return getFirestore(getAdminApp());
+  const { getFirestore, initializeFirestore } = require("firebase-admin/firestore") as typeof import("firebase-admin/firestore");
+  const app = getAdminApp();
+  const preferRest = process.env.FIRESTORE_PREFER_REST !== "false";
+  try {
+    cachedAdminDb = initializeFirestore(app, { preferRest });
+  } catch {
+    cachedAdminDb = getFirestore(app);
+  }
+  return cachedAdminDb;
 }
 
 export const SESSION_COOKIE_NAME = "__session";
 export const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 5; // 5 days
+
+export function buildSessionCookieOptions(maxAgeSeconds: number) {
+  return {
+    httpOnly: true as const,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax" as const,
+    path: "/",
+    maxAge: maxAgeSeconds,
+  };
+}

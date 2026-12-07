@@ -2,12 +2,22 @@ import { cache } from "react";
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import { getAdminAuth, getAdminDb, SESSION_COOKIE_NAME } from "@/lib/firebase/admin";
+import { logger } from "@/lib/observability/logger";
 import type { Profile } from "@/types/domain";
 
 export interface AuthenticatedContext {
   userId: string;
   profile: Profile;
 }
+
+const EXPECTED_SESSION_REJECTION_CODES = new Set([
+  "auth/session-cookie-expired",
+  "auth/session-cookie-revoked",
+  "auth/user-disabled",
+  "auth/user-not-found",
+  "auth/argument-error",
+  "auth/invalid-session-cookie",
+]);
 
 async function resolveSessionProfileUncached(): Promise<AuthenticatedContext | null> {
   const cookieStore = await cookies();
@@ -30,7 +40,11 @@ async function resolveSessionProfileUncached(): Promise<AuthenticatedContext | n
         ...data,
       },
     };
-  } catch {
+  } catch (err) {
+    const code = (err as { code?: string } | null)?.code;
+    if (!code || !EXPECTED_SESSION_REJECTION_CODES.has(code)) {
+      logger.warn("Session cookie verification encountered an unexpected error", { code }, err);
+    }
     return null;
   }
 }

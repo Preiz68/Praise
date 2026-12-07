@@ -574,6 +574,24 @@ export async function submitAssessmentAnswer(params: {
       { merge: true }
     );
 
+    // Academic Status Pillar: Permanently record distinct topic mastery (idempotent per topic)
+    if (qualified) {
+      const masteryRef = db
+        .collection("permanent_topic_masteries")
+        .doc(`${params.studentId}__${topicId}`);
+      tx.set(
+        masteryRef,
+        {
+          student_id: params.studentId,
+          subject_id: subjectId,
+          topic_id: topicId,
+          mastered_by_attempt_id: params.attemptId,
+          updated_at: now,
+        },
+        { merge: true }
+      );
+    }
+
     // RULE C: Permanent unlock for next topic when qualified (never revokes prior unlocks)
     if (qualified && nextTopic && nextTopicUnlockRef && !nextTopicAlreadyUnlocked) {
       tx.set(nextTopicUnlockRef, {

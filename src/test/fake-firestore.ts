@@ -7,7 +7,7 @@ interface StoredDoc {
   version: number;
 }
 
-type FilterOp = "==" | "in";
+type FilterOp = "==" | "in" | "array-contains";
 
 interface QueryFilter {
   field: string;
@@ -170,6 +170,7 @@ export class FakeFirestore {
         const val = stored.data[f.field];
         if (f.op === "==") return val === f.value;
         if (f.op === "in" && Array.isArray(f.value)) return f.value.includes(val);
+        if (f.op === "array-contains" && Array.isArray(val)) return val.includes(f.value);
         return false;
       });
       if (ok) {
@@ -294,6 +295,12 @@ export class FakeCollectionRef extends FakeQuery {
   public doc(id?: string) {
     const resolvedId = id ?? crypto.randomUUID().replace(/-/g, "").slice(0, 20);
     return new FakeDocRef(this.firestore, this.collectionName, resolvedId);
+  }
+
+  public async add(data: DocData) {
+    const ref = this.doc();
+    await ref.set(data);
+    return ref;
   }
 }
 

@@ -202,18 +202,18 @@ export default async function StudentSubjectsPage() {
                                 </div>
                               </div>
 
-                              <div className="shrink-0">
+                              <div className="w-full shrink-0 sm:w-auto">
                                 {isLocked ? (
-                                  <Button variant="outline" disabled>
+                                  <Button variant="outline" disabled className="w-full sm:w-auto">
                                     <Lock className="h-4 w-4" />
                                     Need 90% prior
                                   </Button>
                                 ) : !topic.hasActiveQuestionSet ? (
-                                  <Button variant="outline" disabled>
+                                  <Button variant="outline" disabled className="w-full sm:w-auto">
                                     No Questions Yet
                                   </Button>
                                 ) : topic.state === "in_progress" ? (
-                                  <Button asChild>
+                                  <Button asChild className="w-full sm:w-auto">
                                     <Link href={`/topics/${topic.id}/assess`}>
                                       <PlayCircle className="h-4 w-4" />
                                       Resume Assessment
@@ -223,6 +223,7 @@ export default async function StudentSubjectsPage() {
                                   <Button
                                     variant={topic.latestQualified ? "outline" : "default"}
                                     asChild
+                                    className="w-full sm:w-auto"
                                   >
                                     <Link href={`/topics/${topic.id}/assess`}>
                                       {topic.latestQualified ? (
@@ -234,7 +235,7 @@ export default async function StudentSubjectsPage() {
                                     </Link>
                                   </Button>
                                 ) : (
-                                  <Button asChild>
+                                  <Button asChild className="w-full sm:w-auto">
                                     <Link href={`/topics/${topic.id}/assess`}>
                                       <PlayCircle className="h-4 w-4" />
                                       Start Assessment

@@ -30,6 +30,61 @@ export interface PublicApiHandlerContext<TBody = undefined, TParams = Record<str
   params: TParams;
 }
 
+/**
+ * Validates that state-mutating browser requests originate from the same origin,
+ * defending against Cross-Site Request Forgery (CSRF) even under SameSite=Lax or reverse proxies.
+ */
+export function verifySameOriginRequest(request: NextRequest): void {
+  const method = request.method.toUpperCase();
+  if (method === "GET" || method === "HEAD" || method === "OPTIONS") {
+    return;
+  }
+
+  const secFetchSite = request.headers.get("sec-fetch-site")?.trim().toLowerCase();
+  if (secFetchSite && secFetchSite !== "same-origin" && secFetchSite !== "none") {
+    throw Errors.forbidden("Cross-site state-mutating requests are not permitted.");
+  }
+
+  const originHeader = request.headers.get("origin")?.trim();
+  if (!originHeader) {
+    return;
+  }
+
+  let originHost: string;
+  try {
+    originHost = new URL(originHeader).host.toLowerCase();
+  } catch {
+    throw Errors.forbidden("Malformed Origin header.");
+  }
+
+  const forwardedHost = request.headers
+    .get("x-forwarded-host")
+    ?.split(",")[0]
+    ?.trim()
+    .toLowerCase();
+  const hostHeader = request.headers.get("host")?.trim().toLowerCase();
+  const nextUrlHost = request.nextUrl.host.toLowerCase();
+
+  let configuredAppHost: string | null = null;
+  if (process.env.NEXT_PUBLIC_APP_URL) {
+    try {
+      configuredAppHost = new URL(process.env.NEXT_PUBLIC_APP_URL).host.toLowerCase();
+    } catch {
+      configuredAppHost = null;
+    }
+  }
+
+  const allowedHosts = new Set(
+    [forwardedHost, hostHeader, nextUrlHost, configuredAppHost].filter(
+      (h): h is string => Boolean(h)
+    )
+  );
+
+  if (allowedHosts.size > 0 && !allowedHosts.has(originHost)) {
+    throw Errors.forbidden("Cross-origin request rejected.");
+  }
+}
+
 export function extractClientIp(request: NextRequest): string {
   const realIp = request.headers.get("x-real-ip")?.trim();
   if (realIp) return realIp.slice(0, 64);
@@ -103,6 +158,8 @@ export function createProtectedRoute<
     const route = options.routeName ?? request.nextUrl.pathname;
 
     try {
+      verifySameOriginRequest(request);
+
       const session = await getCurrentSessionProfile();
       if (!session) {
         throw Errors.unauthorized();
@@ -198,6 +255,8 @@ export function createPublicRoute<
     const route = options.routeName ?? request.nextUrl.pathname;
 
     try {
+      verifySameOriginRequest(request);
+
       let rlHeaders: Record<string, string> | null = null;
       if (options.rateLimit) {
         const ip = extractClientIp(request);

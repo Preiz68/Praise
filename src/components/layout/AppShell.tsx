@@ -3,6 +3,8 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
+import { useQueryClient } from "@tanstack/react-query";
+import { onAuthStateChanged, signInWithCustomToken, signOut } from "firebase/auth";
 import {
   LayoutDashboard,
   BookOpen,
@@ -19,14 +21,19 @@ import {
   Settings,
   Shield,
   Loader2,
+  Swords,
+  Trophy,
+  MoreHorizontal,
 } from "lucide-react";
 import { cn } from "@/lib/utils/cn";
+import { getFirebaseClientAuth } from "@/lib/firebase/client";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 
 export interface NavItem {
   href: string;
   label: string;
+  shortLabel?: string;
   icon:
     | "dashboard"
     | "subjects"
@@ -37,7 +44,9 @@ export interface NavItem {
     | "curriculum"
     | "questions"
     | "analytics"
-    | "settings";
+    | "settings"
+    | "arena"
+    | "competitive";
 }
 
 const ICONS = {
@@ -51,27 +60,33 @@ const ICONS = {
   questions: FileQuestion,
   analytics: BarChart3,
   settings: Settings,
+  arena: Swords,
+  competitive: Trophy,
 } as const;
 
 export const STUDENT_NAV_ITEMS: NavItem[] = [
-  { href: "/dashboard", label: "Dashboard", icon: "dashboard" },
-  { href: "/subjects", label: "Subjects", icon: "subjects" },
-  { href: "/practice", label: "Practice", icon: "practice" },
-  { href: "/history", label: "History", icon: "history" },
-  { href: "/profile", label: "Profile", icon: "profile" },
+  { href: "/dashboard", label: "Dashboard", shortLabel: "Home", icon: "dashboard" },
+  { href: "/subjects", label: "Subjects", shortLabel: "Subjects", icon: "subjects" },
+  { href: "/arena", label: "Academic Arena", shortLabel: "Arena", icon: "arena" },
+  { href: "/practice", label: "Practice", shortLabel: "Practice", icon: "practice" },
+  { href: "/arena/profile/me", label: "Competitive Profile", shortLabel: "Ranks", icon: "competitive" },
+  { href: "/history", label: "History", shortLabel: "History", icon: "history" },
+  { href: "/profile", label: "Profile", shortLabel: "Profile", icon: "profile" },
 ];
 
 export const ADMIN_NAV_ITEMS: NavItem[] = [
-  { href: "/admin", label: "Overview", icon: "dashboard" },
-  { href: "/admin/students", label: "Students", icon: "students" },
-  { href: "/admin/curriculum", label: "Curriculum & Questions", icon: "curriculum" },
-  { href: "/admin/practice", label: "Practice Bank", icon: "practice" },
-  { href: "/admin/analytics", label: "Analytics & Exports", icon: "analytics" },
-  { href: "/admin/settings", label: "Settings", icon: "settings" },
+  { href: "/admin", label: "Overview", shortLabel: "Home", icon: "dashboard" },
+  { href: "/admin/students", label: "Students", shortLabel: "Students", icon: "students" },
+  { href: "/admin/curriculum", label: "Curriculum & Questions", shortLabel: "Curriculum", icon: "curriculum" },
+  { href: "/admin/arena", label: "Arena Control", shortLabel: "Arena", icon: "arena" },
+  { href: "/admin/practice", label: "Practice Bank", shortLabel: "Practice", icon: "practice" },
+  { href: "/admin/analytics", label: "Analytics & Exports", shortLabel: "Analytics", icon: "analytics" },
+  { href: "/admin/settings", label: "Settings", shortLabel: "Settings", icon: "settings" },
 ];
 
 interface AppShellProps {
   role: "student" | "admin";
+  userId?: string;
   userName: string;
   userEmail: string;
   navItems: NavItem[];
@@ -85,11 +100,68 @@ function getInitials(name: string): string {
   return `${parts[0]![0]}${parts[parts.length - 1]![0]}`.toUpperCase();
 }
 
-export function AppShell({ role, userName, userEmail, navItems, children }: AppShellProps) {
+export function AppShell({
+  role,
+  userId,
+  userName,
+  userEmail,
+  navItems,
+  children,
+}: AppShellProps) {
   const pathname = usePathname();
   const router = useRouter();
+  const queryClient = useQueryClient();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
+
+  // Keep Firebase Client Auth synchronized with the server-verified `__session` identity
+  // so Firestore real-time listeners (e.g., Arena live battles) never use stale or missing client auth.
+  useEffect(() => {
+    if (!userId) return;
+    let cancelled = false;
+    let syncing = false;
+    let unsubscribe: (() => void) | undefined;
+
+    try {
+      const clientAuth = getFirebaseClientAuth();
+      unsubscribe = onAuthStateChanged(clientAuth, async (fbUser) => {
+        if (cancelled || syncing) return;
+        if (fbUser && fbUser.uid === userId) return;
+
+        syncing = true;
+        try {
+          const res = await fetch("/api/auth/session", {
+            method: "GET",
+            cache: "no-store",
+          });
+          if (!res.ok) {
+            if ((res.status === 401 || res.status === 403) && !cancelled) {
+              await signOut(clientAuth).catch(() => {});
+              queryClient.clear();
+              router.replace("/login?error=session_expired");
+              router.refresh();
+            }
+            return;
+          }
+          const data = (await res.json()) as { customToken?: string };
+          if (data.customToken && !cancelled) {
+            await signInWithCustomToken(clientAuth, data.customToken);
+          }
+        } catch {
+          // Non-fatal: REST endpoints still rely on HttpOnly __session cookie
+        } finally {
+          syncing = false;
+        }
+      });
+    } catch {
+      // Ignore if client Firebase config is unavailable in test harness
+    }
+
+    return () => {
+      cancelled = true;
+      unsubscribe?.();
+    };
+  }, [userId, queryClient, router]);
 
   useEffect(() => {
     if (!mobileOpen) return;
@@ -103,8 +175,14 @@ export function AppShell({ role, userName, userEmail, navItems, children }: AppS
   async function handleLogout() {
     setSigningOut(true);
     try {
-      await fetch("/api/auth/logout", { method: "POST" });
-      router.push("/login");
+      await fetch("/api/auth/logout", { method: "POST" }).catch(() => {});
+      try {
+        await signOut(getFirebaseClientAuth());
+      } catch {
+        // Ignore client SDK sign-out errors
+      }
+      queryClient.clear();
+      router.replace("/login");
       router.refresh();
     } finally {
       setSigningOut(false);
@@ -112,28 +190,36 @@ export function AppShell({ role, userName, userEmail, navItems, children }: AppS
   }
 
   const isActive = (href: string) => {
-    if (href === "/dashboard" || href === "/admin") {
+    if (href === "/dashboard" || href === "/admin" || href === "/arena") {
+      if (href === "/arena") {
+        return pathname === "/arena" || pathname.startsWith("/arena/battles");
+      }
       return pathname === href;
     }
     return pathname === href || pathname.startsWith(`${href}/`);
   };
 
   const initials = getInitials(userName);
+  const primaryMobileItems = navItems.slice(0, 4);
+  const moreMobileItems = navItems.slice(4);
+  const isMoreActive = moreMobileItems.some((item) => isActive(item.href));
 
   const navContent = (
     <div className="flex h-full flex-col justify-between p-4">
-      <div className="space-y-6">
+      <div className="space-y-6 overflow-y-auto">
         <div className="flex items-center justify-between px-2 pt-0.5">
           <Link
             href={role === "admin" ? "/admin" : "/dashboard"}
             onClick={() => setMobileOpen(false)}
             className="flex items-center gap-2.5 group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-lg"
           >
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-primary text-primary-foreground text-sm font-bold shadow-[0_2px_8px_rgb(26_86_219/0.3)] transition-transform group-hover:scale-[1.03]">
-              M
-            </div>
+            <img
+              src="/icons/icon.svg"
+              alt="MasteryGate"
+              className="h-9 w-9 shrink-0 rounded-xl shadow-[0_2px_8px_rgb(12_110_92/0.25)] transition-transform group-hover:scale-[1.03]"
+            />
             <div>
-              <p className="text-sm font-semibold tracking-[-0.015em] leading-none text-foreground">
+              <p className="text-sm font-bold tracking-[-0.02em] leading-none text-foreground">
                 MasteryGate
               </p>
               <p className="mt-1 text-[11px] font-medium text-muted-foreground">
@@ -145,7 +231,7 @@ export function AppShell({ role, userName, userEmail, navItems, children }: AppS
           <Button
             variant="ghost"
             size="icon"
-            className="lg:hidden h-8 w-8"
+            className="lg:hidden h-9 w-9"
             aria-label="Close Navigation Menu"
             onClick={() => setMobileOpen(false)}
           >
@@ -167,9 +253,9 @@ export function AppShell({ role, userName, userEmail, navItems, children }: AppS
                 aria-current={active ? "page" : undefined}
                 onClick={() => setMobileOpen(false)}
                 className={cn(
-                  "group relative flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  "group relative flex min-h-11 items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                   active
-                    ? "bg-accent text-accent-foreground shadow-[inset_0_0_0_1px_rgb(26_86_219/0.12)]"
+                    ? "bg-accent text-accent-foreground shadow-[inset_0_0_0_1px_rgb(12_110_92/0.16)]"
                     : "text-muted-foreground hover:bg-secondary/90 hover:text-foreground"
                 )}
               >
@@ -193,14 +279,17 @@ export function AppShell({ role, userName, userEmail, navItems, children }: AppS
       </div>
 
       <div className="space-y-3 border-t border-border/80 pt-4">
-        <div className="flex items-center gap-2.5 rounded-xl bg-secondary/60 px-2.5 py-2.5">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary/12 text-xs font-semibold text-primary">
+        <div className="flex items-center gap-2.5 rounded-xl bg-secondary/70 px-2.5 py-2.5">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary/14 text-xs font-bold text-primary">
             {initials}
           </div>
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5">
               <p className="truncate text-sm font-semibold text-foreground">{userName}</p>
-              <Badge variant={role === "admin" ? "default" : "secondary"} className="text-[10px] px-1.5 py-0">
+              <Badge
+                variant={role === "admin" ? "default" : "secondary"}
+                className="text-[10px] px-1.5 py-0"
+              >
                 {role === "admin" ? (
                   <>
                     <Shield className="h-2.5 w-2.5" /> Admin
@@ -241,33 +330,56 @@ export function AppShell({ role, userName, userEmail, navItems, children }: AppS
         {navContent}
       </aside>
 
-      {/* Mobile Header */}
-      <header className="sticky top-0 z-40 flex items-center justify-between border-b border-border/90 bg-card/90 backdrop-blur-md px-4 py-3 lg:hidden">
-        <Link href={role === "admin" ? "/admin" : "/dashboard"} className="flex items-center gap-2.5">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary text-primary-foreground text-xs font-bold shadow-[0_2px_6px_rgb(26_86_219/0.28)]">
-            M
-          </div>
-          <span className="text-sm font-semibold tracking-[-0.015em] text-foreground">MasteryGate</span>
-        </Link>
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label="Toggle Menu"
-          aria-expanded={mobileOpen}
-          onClick={() => setMobileOpen((prev) => !prev)}
+      {/* Mobile & Tablet Top Header */}
+      <header className="sticky top-0 z-40 flex items-center justify-between border-b border-border/90 bg-card/90 backdrop-blur-md px-4 py-2.5 lg:hidden">
+        <Link
+          href={role === "admin" ? "/admin" : "/dashboard"}
+          className="flex items-center gap-2.5 min-w-0"
         >
-          {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
-        </Button>
+          <img
+            src="/icons/icon.svg"
+            alt="MasteryGate"
+            className="h-8 w-8 shrink-0 rounded-lg shadow-[0_2px_6px_rgb(12_110_92/0.25)]"
+          />
+          <div className="min-w-0">
+            <span className="block truncate text-sm font-bold tracking-[-0.02em] text-foreground">
+              MasteryGate
+            </span>
+          </div>
+        </Link>
+
+        <div className="flex items-center gap-2">
+          <div className="hidden sm:flex items-center gap-2 rounded-full bg-secondary/70 px-2.5 py-1 text-xs font-medium text-foreground">
+            <span className="flex h-5 w-5 items-center justify-center rounded-full bg-primary/15 text-[10px] font-bold text-primary">
+              {initials}
+            </span>
+            <span className="max-w-[140px] truncate">{userName}</span>
+          </div>
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="Toggle Menu"
+            aria-expanded={mobileOpen}
+            onClick={() => setMobileOpen((prev) => !prev)}
+          >
+            {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+          </Button>
+        </div>
       </header>
 
-      {/* Mobile Drawer */}
+      {/* Mobile & Tablet Slide-Over Drawer */}
       {mobileOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden" role="dialog" aria-modal="true" aria-label="Navigation menu">
+        <div
+          className="fixed inset-0 z-50 lg:hidden"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Navigation menu"
+        >
           <div
-            className="mg-dialog-overlay fixed inset-0 bg-slate-950/45 backdrop-blur-[2px]"
+            className="mg-dialog-overlay fixed inset-0 bg-[#0b1613]/50 backdrop-blur-[2px]"
             onClick={() => setMobileOpen(false)}
           />
-          <div className="fixed inset-y-0 left-0 w-72 border-r border-border bg-card shadow-[var(--shadow-floating)]">
+          <div className="fixed inset-y-0 left-0 w-[min(20rem,86vw)] border-r border-border bg-card shadow-[var(--shadow-floating)]">
             {navContent}
           </div>
         </div>
@@ -275,8 +387,65 @@ export function AppShell({ role, userName, userEmail, navItems, children }: AppS
 
       {/* Main Content */}
       <main id="main-content" className="flex-1 lg:pl-64">
-        <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8 lg:px-8">{children}</div>
+        <div className="mx-auto max-w-6xl px-4 pb-24 pt-5 sm:px-6 sm:pt-7 lg:px-8 lg:pb-10 lg:pt-8">
+          {children}
+        </div>
       </main>
+
+      {/* Mobile & Tablet Bottom Tab Bar */}
+      <nav
+        aria-label="Quick Mobile Navigation"
+        className="fixed inset-x-0 bottom-0 z-40 border-t border-border/90 bg-card/95 backdrop-blur-md pb-[env(safe-area-inset-bottom)] lg:hidden"
+      >
+        <div className="mx-auto grid max-w-xl grid-cols-5">
+          {primaryMobileItems.map((item) => {
+            const Icon = ICONS[item.icon];
+            const active = isActive(item.href);
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                aria-current={active ? "page" : undefined}
+                className={cn(
+                  "relative flex min-h-[58px] flex-col items-center justify-center gap-1 px-1 py-1.5 text-[11px] font-medium transition-colors",
+                  active ? "text-primary" : "text-muted-foreground hover:text-foreground"
+                )}
+              >
+                {active && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute top-0 left-1/2 h-0.5 w-8 -translate-x-1/2 rounded-b-full bg-primary"
+                  />
+                )}
+                <Icon className="h-4.5 w-4.5 shrink-0" />
+                <span className="truncate max-w-full">{item.shortLabel ?? item.label}</span>
+              </Link>
+            );
+          })}
+
+          <button
+            type="button"
+            onClick={() => setMobileOpen(true)}
+            aria-label="More navigation options"
+            aria-expanded={mobileOpen}
+            className={cn(
+              "relative flex min-h-[58px] flex-col items-center justify-center gap-1 px-1 py-1.5 text-[11px] font-medium transition-colors cursor-pointer",
+              isMoreActive || mobileOpen
+                ? "text-primary"
+                : "text-muted-foreground hover:text-foreground"
+            )}
+          >
+            {(isMoreActive || mobileOpen) && (
+              <span
+                aria-hidden="true"
+                className="absolute top-0 left-1/2 h-0.5 w-8 -translate-x-1/2 rounded-b-full bg-primary"
+              />
+            )}
+            <MoreHorizontal className="h-4.5 w-4.5 shrink-0" />
+            <span>More</span>
+          </button>
+        </div>
+      </nav>
     </div>
   );
 }

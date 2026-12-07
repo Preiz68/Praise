@@ -13,11 +13,14 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/profiles/$(request.auth.uid)).data.is_active == true;
     }
 
-    function isActiveOwner(userId) {
+    function isActiveUser() {
       return isSignedIn()
-        && request.auth.uid == userId
         && exists(/databases/$(database)/documents/profiles/$(request.auth.uid))
         && get(/databases/$(database)/documents/profiles/$(request.auth.uid)).data.is_active == true;
+    }
+
+    function isActiveOwner(userId) {
+      return isActiveUser() && request.auth.uid == userId;
     }
 
     // Profiles: active user can read own profile only; all role/is_active changes require Admin/Server
@@ -63,23 +66,27 @@ service cloud.firestore {
 
     // Structured Assessments & Progression: student read-own only, zero direct client writes
     match /assessment_attempts/{attemptId} {
-      allow read: if isAdmin() || (isActiveOwner(resource.data.student_id));
+      allow read: if isAdmin() || isActiveOwner(resource.data.student_id);
       allow write: if false;
     }
     match /assessment_responses/{responseId} {
-      allow read: if isAdmin() || (isActiveOwner(resource.data.student_id));
+      allow read: if isAdmin() || isActiveOwner(resource.data.student_id);
       allow write: if false;
     }
     match /student_topic_progress/{progressId} {
-      allow read: if isAdmin() || (isActiveOwner(resource.data.student_id));
+      allow read: if isAdmin() || isActiveOwner(resource.data.student_id);
       allow write: if false;
     }
     match /student_subject_progress/{progressId} {
-      allow read: if isAdmin() || (isActiveOwner(resource.data.student_id));
+      allow read: if isAdmin() || isActiveOwner(resource.data.student_id);
       allow write: if false;
     }
     match /permanent_topic_unlocks/{unlockId} {
-      allow read: if isAdmin() || (isActiveOwner(resource.data.student_id));
+      allow read: if isAdmin() || isActiveOwner(resource.data.student_id);
+      allow write: if false;
+    }
+    match /permanent_topic_masteries/{masteryId} {
+      allow read: if isAdmin() || isActiveOwner(resource.data.student_id);
       allow write: if false;
     }
 
@@ -98,17 +105,75 @@ service cloud.firestore {
       allow read, write: if false;
     }
     match /practice_attempts/{attemptId} {
-      allow read: if isAdmin() || (isActiveOwner(resource.data.student_id));
+      allow read: if isAdmin() || isActiveOwner(resource.data.student_id);
       allow write: if false;
     }
     match /practice_responses/{responseId} {
-      allow read: if isAdmin() || (isActiveOwner(resource.data.student_id));
+      allow read: if isAdmin() || isActiveOwner(resource.data.student_id);
+      allow write: if false;
+    }
+
+    // Competitive Academic Arena (strictly server-mutated; answer-safe public/participant reads)
+    match /competitive_profiles/{studentId} {
+      allow read: if isActiveUser() || isAdmin();
+      allow write: if false;
+    }
+    match /competitive_ratings/{ratingId} {
+      allow read: if isActiveUser() || isAdmin();
+      allow write: if false;
+    }
+    match /competitive_period_stats/{statId} {
+      allow read: if isActiveUser() || isAdmin();
+      allow write: if false;
+    }
+    match /leaderboard_snapshots/{snapshotId} {
+      allow read: if isActiveUser() || isAdmin();
+      allow write: if false;
+    }
+    match /matchmaking_queue/{studentId} {
+      allow read: if isAdmin() || isActiveOwner(studentId);
+      allow write: if false;
+    }
+    match /battle_challenges/{battleId} {
+      // Blocked from direct client reads so question_ids cannot be inspected early
+      allow read, write: if false;
+    }
+    match /battle_live_states/{battleId} {
+      // Safe real-time telemetry (timings + participant answered counts ONLY; zero answers/keys)
+      allow read: if isAdmin() || (isActiveUser() && request.auth.uid in resource.data.participant_ids);
+      allow write: if false;
+    }
+    match /battle_participants/{partId} {
+      allow read: if isAdmin() || isActiveOwner(resource.data.student_id);
+      allow write: if false;
+    }
+    match /battle_submissions/{subId} {
+      allow read, write: if false;
+    }
+    match /battle_results/{battleId} {
+      allow read: if isActiveUser() || isAdmin();
+      allow write: if false;
+    }
+    match /rating_history/{entryId} {
+      allow read: if isActiveUser() || isAdmin();
+      allow write: if false;
+    }
+    match /achievement_definitions/{code} {
+      allow read: if isActiveUser() || isAdmin();
+      allow write: if false;
+    }
+    match /student_achievements/{achId} {
+      allow read: if isActiveUser() || isAdmin();
+      allow write: if false;
+    }
+    match /battle_reports/{reportId} {
+      allow read: if isAdmin();
       allow write: if false;
     }
 
     // Time tracking, audit logs, and platform settings
     match /activity_sessions/{sessionId} {
-      allow read: if isAdmin() || (isActiveOwner(resource.data.student_id));
+      allow read: if isAdmin() || isActiveOwner(resource.data.student_id);
       allow write: if false;
     }
     match /admin_audit_logs/{logId} {

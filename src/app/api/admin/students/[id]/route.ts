@@ -106,6 +106,10 @@ export async function PATCH(
       updated_at: new Date().toISOString(),
     });
     await getAdminAuth().updateUser(id, { disabled: !parsed.data.isActive });
+    if (!parsed.data.isActive) {
+      // Immediately invalidate any existing 5-day __session cookies and refresh tokens
+      await getAdminAuth().revokeRefreshTokens(id).catch(() => {});
+    }
 
     await logAdminAudit({
       adminId: auth.ctx.userId,

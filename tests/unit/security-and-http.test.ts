@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
+import { NextRequest } from "next/server";
 import { sanitizeRedirectPath } from "@/lib/security/redirect";
 import { chunkArray, isValidFirestoreDocId } from "@/lib/firebase/firestore-helpers";
+import { buildSessionCookieOptions, normalizeFirebasePrivateKey } from "@/lib/firebase/admin";
 import { Errors } from "@/lib/http/errors";
-import { errorToNextResponse } from "@/lib/http/handler";
+import { errorToNextResponse, verifySameOriginRequest } from "@/lib/http/handler";
+import { proxy } from "@/proxy";
 
 describe("Security & HTTP Layer Contracts", () => {
   describe("sanitizeRedirectPath", () => {
@@ -61,6 +64,77 @@ describe("Security & HTTP Layer Contracts", () => {
       const json = await res.json();
       expect(json.code).toBe("INTERNAL_ERROR");
       expect(JSON.stringify(json)).not.toContain("FIREBASE_PRIVATE_KEY");
+    });
+  });
+
+  describe("CSRF same-origin & Proxy protections", () => {
+    it("allows same-origin and non-mutating requests", () => {
+      const getReq = new NextRequest("https://masterygate.app/api/profile", {
+        method: "GET",
+        headers: { origin: "https://evil.example.com" },
+      });
+      expect(() => verifySameOriginRequest(getReq)).not.toThrow();
+
+      const sameOriginPost = new NextRequest("https://masterygate.app/api/auth/session", {
+        method: "POST",
+        headers: {
+          host: "masterygate.app",
+          origin: "https://masterygate.app",
+          "sec-fetch-site": "same-origin",
+        },
+      });
+      expect(() => verifySameOriginRequest(sameOriginPost)).not.toThrow();
+    });
+
+    it("rejects cross-origin POST/PATCH/DELETE mutations at handler and proxy boundary", async () => {
+      const crossOriginPost = new NextRequest("https://masterygate.app/api/auth/logout", {
+        method: "POST",
+        headers: {
+          host: "masterygate.app",
+          origin: "https://attacker.example.com",
+        },
+      });
+      expect(() => verifySameOriginRequest(crossOriginPost)).toThrow();
+
+      const proxyRes = await proxy(crossOriginPost);
+      expect(proxyRes.status).toBe(403);
+
+      const crossSiteFetchMeta = new NextRequest("https://masterygate.app/api/profile", {
+        method: "PATCH",
+        headers: {
+          host: "masterygate.app",
+          "sec-fetch-site": "cross-site",
+        },
+      });
+      expect(() => verifySameOriginRequest(crossSiteFetchMeta)).toThrow();
+    });
+
+    it("preserves full path and query string cleanly when proxy redirects unauthenticated users", async () => {
+      const req = new NextRequest("https://masterygate.app/arena?tab=challenges&opponent=abc_1");
+      const res = await proxy(req);
+      expect(res.status).toBe(307);
+      const location = new URL(res.headers.get("location")!);
+      expect(location.pathname).toBe("/login");
+      expect(location.searchParams.get("next")).toBe("/arena?tab=challenges&opponent=abc_1");
+      expect(location.searchParams.get("tab")).toBeNull();
+    });
+  });
+
+  describe("Firebase Admin key & cookie normalization", () => {
+    it("normalizes quoted and escaped PEM private keys cleanly", () => {
+      const raw = '"-----BEGIN PRIVATE KEY-----\\r\\nLINE1\\nLINE2\\r\\n-----END PRIVATE KEY-----\\n"';
+      const normalized = normalizeFirebasePrivateKey(raw);
+      expect(normalized).toBe(
+        "-----BEGIN PRIVATE KEY-----\nLINE1\nLINE2\n-----END PRIVATE KEY-----\n"
+      );
+    });
+
+    it("builds strict HttpOnly Lax session cookie options", () => {
+      const opts = buildSessionCookieOptions(3600);
+      expect(opts.httpOnly).toBe(true);
+      expect(opts.sameSite).toBe("lax");
+      expect(opts.path).toBe("/");
+      expect(opts.maxAge).toBe(3600);
     });
   });
 });

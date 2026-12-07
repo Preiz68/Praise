@@ -9,11 +9,17 @@ import {
   TrendingUp,
   ArrowRight,
   Unlock,
-  Sparkles,
   BarChart3,
+  Swords,
+  Crown,
+  Inbox,
+  Radio,
 } from "lucide-react";
 import { requireActiveUser } from "@/modules/auth/server";
 import { getStudentDashboardAnalytics } from "@/modules/performance-analytics/service";
+import { listStudentArenaOverview } from "@/modules/arena/battle-service";
+import { AcademicStatusCard } from "@/components/arena/AcademicStatusCard";
+import { AchievementBadgeCard } from "@/components/arena/AchievementBadgeCard";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -25,15 +31,19 @@ export default async function StudentDashboardPage() {
   const auth = await requireActiveUser();
   if (auth.errorResponse) return null;
 
-  const data = await getStudentDashboardAnalytics(auth.ctx.userId);
+  const [data, arena] = await Promise.all([
+    getStudentDashboardAnalytics(auth.ctx.userId),
+    listStudentArenaOverview(auth.ctx.userId),
+  ]);
   const { overview, trends, recentAttempts, recentUnlocks, subjects } = data;
+  const comp = arena.profile;
 
   return (
     <div className="space-y-7">
       {/* Page Header */}
-      <div className="flex flex-wrap items-end justify-between gap-4">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div className="space-y-1">
-          <p className="text-xs font-semibold uppercase tracking-[0.06em] text-primary">
+          <p className="text-xs font-semibold uppercase tracking-[0.08em] text-primary">
             Student Dashboard
           </p>
           <h1 className="text-2xl sm:text-3xl font-bold tracking-[-0.025em] text-foreground">
@@ -41,17 +51,24 @@ export default async function StudentDashboardPage() {
           </h1>
           <p className="text-sm text-muted-foreground">
             Score at least 90% on your latest completed assessment to permanently unlock the next
-            topic.
+            topic and advance your Academic Status.
           </p>
         </div>
-        <div className="flex items-center gap-2.5">
-          <Button variant="outline" asChild>
-            <Link href="/practice">
-              <Sparkles className="h-4 w-4 text-primary" />
-              Practice Mode
+        <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center sm:gap-2.5">
+          <Button variant="outline" asChild className="w-full sm:w-auto">
+            <Link href="/arena">
+              Academic Arena
+              {arena.incomingChallenges.length > 0 && (
+                <span className="ml-1 rounded-full bg-spark px-1.5 text-[10px] font-bold text-spark-foreground">
+                  {arena.incomingChallenges.length}
+                </span>
+              )}
             </Link>
           </Button>
-          <Button asChild>
+          <Button variant="outline" asChild className="w-full sm:w-auto">
+            <Link href="/practice">Practice Mode</Link>
+          </Button>
+          <Button asChild className="col-span-2 w-full sm:col-span-1 sm:w-auto">
             <Link href="/subjects">
               Continue Learning
               <ArrowRight className="h-4 w-4" />
@@ -60,8 +77,125 @@ export default async function StudentDashboardPage() {
         </div>
       </div>
 
+      {/* Competitive Standing & Academic Status Banner */}
+      <div className="grid gap-4 lg:grid-cols-12">
+        <div className="lg:col-span-5">
+          <AcademicStatusCard status={comp.academicStatus} />
+        </div>
+
+        <Card className="lg:col-span-7 border-[#1d3c34] bg-[#0c1d19] text-slate-50">
+          <CardHeader className="pb-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-[#f29e74]">
+                  Competitive Arena Standing
+                </p>
+                <CardTitle className="mt-0.5 text-lg text-white flex items-center gap-2">
+                  Global Rank {comp.globalRank ? `#${comp.globalRank}` : "Unranked"}
+                </CardTitle>
+              </div>
+              <div className="flex items-center gap-2">
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  className="bg-white/10 text-emerald-50 hover:bg-white/15"
+                  asChild
+                >
+                  <Link href="/arena?tab=leaderboards">
+                    Leaderboards
+                  </Link>
+                </Button>
+                <Button size="sm" variant="spark" asChild>
+                  <Link href="/arena?tab=find">
+                    Challenge
+                  </Link>
+                </Button>
+              </div>
+            </div>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 sm:gap-3">
+              <div className="rounded-xl border border-white/10 bg-white/5 p-3">
+                <p className="text-[11px] text-emerald-100/70">Global Rating</p>
+                <p className="mt-0.5 text-xl font-bold tabular-nums text-white">
+                  {comp.globalRating}
+                  {comp.globalProvisional && (
+                    <span className="ml-1 text-xs font-normal text-emerald-100/60" title="Provisional">
+                      ?
+                    </span>
+                  )}
+                </p>
+              </div>
+              <div className="rounded-xl border border-white/10 bg-white/5 p-3">
+                <p className="text-[11px] text-emerald-100/70">Record (W-L-D)</p>
+                <p className="mt-0.5 text-xl font-bold tabular-nums text-white">
+                  {comp.wins}-{comp.losses}-{comp.draws}
+                </p>
+              </div>
+              <div className="rounded-xl border border-white/10 bg-white/5 p-3">
+                <p className="text-[11px] text-emerald-100/70">Win Rate</p>
+                <p className="mt-0.5 text-xl font-bold tabular-nums text-emerald-300">
+                  {comp.winRate}%
+                </p>
+              </div>
+              <div className="rounded-xl border border-white/10 bg-white/5 p-3">
+                <p className="text-[11px] text-emerald-100/70">Battle Accuracy</p>
+                <p className="mt-0.5 text-xl font-bold tabular-nums text-[#f49d6e]">
+                  {comp.avgAccuracy}%
+                </p>
+              </div>
+            </div>
+
+            {(arena.activeBattles.length > 0 || arena.incomingChallenges.length > 0) && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#d95f2b]/35 bg-[#d95f2b]/15 px-3.5 py-2.5 text-xs">
+                <div className="flex items-center gap-2 text-orange-50">
+                  {arena.activeBattles.length > 0 ? (
+                    <>
+                      <Radio className="h-3.5 w-3.5 animate-pulse text-emerald-400" />
+                      <span>
+                        You have <strong>{arena.activeBattles.length}</strong> live battle(s) in
+                        progress!
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <Inbox className="h-3.5 w-3.5 text-[#f49d6e]" />
+                      <span>
+                        You have <strong>{arena.incomingChallenges.length}</strong> pending battle
+                        invitation(s).
+                      </span>
+                    </>
+                  )}
+                </div>
+                <Link
+                  href={
+                    arena.activeBattles[0]
+                      ? `/arena/battles/${arena.activeBattles[0].battle_id}`
+                      : "/arena?tab=challenges"
+                  }
+                  className="font-semibold text-[#f7b18a] hover:text-white"
+                >
+                  {arena.activeBattles.length > 0 ? "Rejoin Battle →" : "Respond →"}
+                </Link>
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-100/65">
+              <span>
+                {arena.eligibleTopics.length} unlocked battle-eligible topic
+                {arena.eligibleTopics.length === 1 ? "" : "s"} · {comp.achievements.length} badge
+                {comp.achievements.length === 1 ? "" : "s"} earned
+              </span>
+              <Link href="/arena/profile/me" className="font-medium text-emerald-300 hover:underline">
+                Full Competitive Profile →
+              </Link>
+            </div>
+          </CardContent>
+        </Card>
+      </div>
+
       {/* Overview KPI Grid */}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
         <Card className="hover:shadow-[var(--shadow-elevated)]">
           <CardHeader className="pb-2">
             <div className="flex items-center justify-between">
@@ -134,6 +268,112 @@ export default async function StudentDashboardPage() {
           <CardContent className="flex items-center gap-1.5 text-xs text-muted-foreground tabular-nums">
             <Clock className="h-3.5 w-3.5" />
             <span>{formatDuration(overview.totalStudySeconds)} active study</span>
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* Subject Rankings & Achievements Snapshot */}
+      <div className="grid gap-6 lg:grid-cols-2">
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between gap-2">
+            <div>
+              <CardTitle className="text-base flex items-center gap-2">
+                <Crown className="h-4 w-4 text-primary" />
+                Competitive Subject Rankings
+              </CardTitle>
+              <CardDescription>Your Elo rating and rank across active subjects</CardDescription>
+            </div>
+            <Button variant="ghost" size="sm" asChild>
+              <Link href="/arena?tab=leaderboards">All Rankings</Link>
+            </Button>
+          </CardHeader>
+          <CardContent className="space-y-2.5">
+            {comp.subjectRankings.length === 0 ? (
+              <EmptyState
+                icon={<Swords className="h-5 w-5" />}
+                title="No subject rankings yet"
+                description="Compete in your first Academic Battle to establish subject and topic ratings."
+                action={
+                  <Button size="sm" asChild>
+                    <Link href="/arena?tab=find">Find Opponent</Link>
+                  </Button>
+                }
+                className="py-5"
+              />
+            ) : (
+              comp.subjectRankings.slice(0, 4).map((sr) => (
+                <div
+                  key={sr.subjectId}
+                  className="flex items-center justify-between rounded-xl border border-border px-3.5 py-2.5 text-sm"
+                >
+                  <div>
+                    <p className="font-semibold text-foreground">{sr.subjectTitle}</p>
+                    <p className="text-xs text-muted-foreground tabular-nums">
+                      {sr.battles} battle{sr.battles === 1 ? "" : "s"} · {sr.winRate}% win rate
+                    </p>
+                  </div>
+                  <div className="text-right tabular-nums">
+                    <p className="font-bold text-foreground">{sr.rating}</p>
+                    <p className="text-xs font-medium text-primary">
+                      {sr.rank ? `Rank #${sr.rank}` : "Provisional"}
+                    </p>
+                  </div>
+                </div>
+              ))
+            )}
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between gap-2">
+            <div>
+              <CardTitle className="text-base flex items-center gap-2">
+                <Award className="h-4 w-4 text-primary" />
+                Badges &amp; Next Milestone
+              </CardTitle>
+              <CardDescription>Verified competitive and academic achievements</CardDescription>
+            </div>
+            <Button variant="ghost" size="sm" asChild>
+              <Link href="/arena/profile/me">View Cabinet</Link>
+            </Button>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            {comp.nextMilestone && (
+              <div className="rounded-xl border border-border bg-secondary/40 p-3.5 space-y-2">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-foreground">
+                    Next: {comp.nextMilestone.title}
+                  </span>
+                  <span className="tabular-nums text-muted-foreground">
+                    {comp.nextMilestone.currentValue} / {comp.nextMilestone.targetValue}
+                  </span>
+                </div>
+                <Progress
+                  value={Math.min(
+                    100,
+                    Math.round(
+                      (comp.nextMilestone.currentValue /
+                        Math.max(1, comp.nextMilestone.targetValue)) *
+                        100
+                    )
+                  )}
+                />
+                <p className="text-xs text-muted-foreground">{comp.nextMilestone.description}</p>
+              </div>
+            )}
+
+            {comp.achievements.length === 0 ? (
+              <p className="text-xs text-muted-foreground">
+                No badges unlocked yet. Win your first Academic Battle or reach Academic Status
+                Level 2 to earn your first badge.
+              </p>
+            ) : (
+              <div className="grid gap-2.5 sm:grid-cols-2">
+                {comp.achievements.slice(0, 4).map((badge) => (
+                  <AchievementBadgeCard key={badge.code} badge={badge} />
+                ))}
+              </div>
+            )}
           </CardContent>
         </Card>
       </div>

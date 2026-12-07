@@ -1,10 +1,13 @@
 import { NextResponse } from "next/server";
+import { getCurrentSessionProfile } from "@/modules/auth/server";
+import { logger } from "@/lib/observability/logger";
 
 export const dynamic = "force-dynamic";
 
 /**
  * Safe deployment diagnostic endpoint (never exposes secret values).
- * Always returns HTTP 200 JSON so browsers render the diagnostic payload directly.
+ * Redacts internal infrastructure details for unauthenticated callers in production
+ * while preserving detailed diagnostics for authenticated administrators.
  */
 export async function GET() {
   let firebaseAdminReady = false;
@@ -12,6 +15,14 @@ export async function GET() {
   let diagnosticError: string | null = null;
   let privateKeyHasPemHeader = false;
   let hasAdminPrivateKey = false;
+  let isAdminCaller = false;
+
+  try {
+    const session = await getCurrentSessionProfile();
+    isAdminCaller = Boolean(session?.profile.is_active && session.profile.role === "admin");
+  } catch {
+    isAdminCaller = false;
+  }
 
   try {
     const { getAdminAuth, getAdminDb, normalizeFirebasePrivateKey } = await import(
@@ -27,10 +38,10 @@ export async function GET() {
     firestoreReachable = true;
   } catch (err) {
     diagnosticError = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+    logger.error("Health check diagnostic failure", { route: "GET /api/health" }, err);
   }
 
   const envCheck = {
-    nodeVersion: process.version,
     hasPublicApiKey: Boolean(process.env.NEXT_PUBLIC_FIREBASE_API_KEY),
     hasPublicAuthDomain: Boolean(process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN),
     hasPublicProjectId: Boolean(process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID),
@@ -49,12 +60,30 @@ export async function GET() {
     firebaseAdminReady &&
     firestoreReachable;
 
-  return NextResponse.json({
-    ok,
-    status: ok ? "healthy" : "misconfigured",
-    env: envCheck,
-    firebaseAdminReady,
-    firestoreReachable,
-    diagnosticError,
-  });
+  const exposeVerboseDiagnostics = process.env.NODE_ENV !== "production" || isAdminCaller;
+
+  if (!exposeVerboseDiagnostics) {
+    return NextResponse.json(
+      {
+        ok,
+        status: ok ? "healthy" : "degraded",
+      },
+      { headers: { "Cache-Control": "no-store" } }
+    );
+  }
+
+  return NextResponse.json(
+    {
+      ok,
+      status: ok ? "healthy" : "misconfigured",
+      env: {
+        nodeVersion: process.version,
+        ...envCheck,
+      },
+      firebaseAdminReady,
+      firestoreReachable,
+      diagnosticError,
+    },
+    { headers: { "Cache-Control": "no-store" } }
+  );
 }
