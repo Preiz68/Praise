@@ -122,10 +122,31 @@ describe("Security & HTTP Layer Contracts", () => {
 
   describe("Firebase Admin key & cookie normalization", () => {
     it("normalizes quoted and escaped PEM private keys cleanly", () => {
-      const raw = '"-----BEGIN PRIVATE KEY-----\\r\\nLINE1\\nLINE2\\r\\n-----END PRIVATE KEY-----\\n"';
+      const raw = '"-----BEGIN PRIVATE KEY-----\\r\\nLINE1\\nLINE2\\r\\n-----END PRIVATE KEY-----"';
       const normalized = normalizeFirebasePrivateKey(raw);
       expect(normalized).toBe(
-        "-----BEGIN PRIVATE KEY-----\nLINE1\nLINE2\n-----END PRIVATE KEY-----\n"
+        "-----BEGIN PRIVATE KEY-----\nLINE1\nLINE2\n-----END PRIVATE KEY-----"
+      );
+
+      // Single-line space-collapsed PEM key (common Vercel copy-paste issue)
+      const singleLine =
+        "-----BEGIN PRIVATE KEY----- MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSj -----END PRIVATE KEY-----";
+      const reflowed = normalizeFirebasePrivateKey(singleLine);
+      expect(reflowed).toContain("-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSj\n-----END PRIVATE KEY-----");
+
+      // Double-escaped \\n PEM key
+      const doubleEscaped = '"-----BEGIN PRIVATE KEY-----\\\\nLINE1\\\\n-----END PRIVATE KEY-----"';
+      expect(normalizeFirebasePrivateKey(doubleEscaped)).toBe(
+        "-----BEGIN PRIVATE KEY-----\nLINE1\n-----END PRIVATE KEY-----"
+      );
+
+      // Whole serviceAccount JSON pasted accidentally
+      const wholeJson = JSON.stringify({
+        type: "service_account",
+        private_key: "-----BEGIN PRIVATE KEY-----\nABC123\n-----END PRIVATE KEY-----\n",
+      });
+      expect(normalizeFirebasePrivateKey(wholeJson)).toBe(
+        "-----BEGIN PRIVATE KEY-----\nABC123\n-----END PRIVATE KEY-----"
       );
     });
 

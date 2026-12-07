@@ -1,6 +1,17 @@
-import type { App } from "firebase-admin/app";
-import type { Auth } from "firebase-admin/auth";
-import type { Firestore } from "firebase-admin/firestore";
+import {
+  cert,
+  getApp,
+  getApps,
+  initializeApp,
+  type App,
+} from "firebase-admin/app";
+import { getAuth, type Auth } from "firebase-admin/auth";
+import {
+  getFirestore,
+  initializeFirestore,
+  type Firestore,
+} from "firebase-admin/firestore";
+import { Errors } from "@/lib/http/errors";
 
 let cachedAdminApp: App | null = null;
 let cachedAdminDb: Firestore | null = null;
@@ -8,13 +19,59 @@ let cachedAdminDb: Firestore | null = null;
 export function normalizeFirebasePrivateKey(raw: string | undefined): string | undefined {
   if (!raw) return undefined;
   let cleaned = raw.trim();
-  if (
+
+  // Strip surrounding single/double quotes (including accidental doubled quotes when pasting into Vercel UI)
+  while (
     (cleaned.startsWith('"') && cleaned.endsWith('"')) ||
     (cleaned.startsWith("'") && cleaned.endsWith("'"))
   ) {
-    cleaned = cleaned.slice(1, -1);
+    cleaned = cleaned.slice(1, -1).trim();
   }
-  return cleaned.replace(/\\r\\n/g, "\n").replace(/\\n/g, "\n").replace(/\r\n/g, "\n");
+
+  // Handle accidental JSON object paste (e.g. pasting entire serviceAccountKey.json into FIREBASE_PRIVATE_KEY)
+  if (cleaned.startsWith("{") && cleaned.includes('"private_key"')) {
+    try {
+      const parsed = JSON.parse(cleaned) as { private_key?: string };
+      if (typeof parsed.private_key === "string") {
+        cleaned = parsed.private_key.trim();
+      }
+    } catch {
+      // Fall through to standard normalization
+    }
+  }
+
+  // Handle base64-encoded PEM keys if provided without header
+  if (!cleaned.includes("BEGIN") && /^[A-Za-z0-9+/=\s]+$/.test(cleaned) && cleaned.length > 500) {
+    try {
+      const decoded = Buffer.from(cleaned.replace(/\s+/g, ""), "base64").toString("utf8");
+      if (decoded.includes("BEGIN") && decoded.includes("PRIVATE KEY")) {
+        cleaned = decoded.trim();
+      }
+    } catch {
+      // Keep original string if not base64 PEM
+    }
+  }
+
+  cleaned = cleaned
+    .replace(/\\\\r\\\\n/g, "\n")
+    .replace(/\\\\n/g, "\n")
+    .replace(/\\r\\n/g, "\n")
+    .replace(/\\n/g, "\n")
+    .replace(/\r\n/g, "\n")
+    .replace(/\r/g, "\n");
+
+  // Re-flow single-line PEM keys where newlines between header/body/footer were stripped into spaces
+  const singleLineMatch = cleaned.match(
+    /^(-----BEGIN [A-Z ]*PRIVATE KEY-----)\s*([A-Za-z0-9+/=\s]+?)\s*(-----END [A-Z ]*PRIVATE KEY-----)$/
+  );
+  if (singleLineMatch && !cleaned.includes("\n")) {
+    const [, header, body, footer] = singleLineMatch;
+    const compactBody = (body ?? "").replace(/\s+/g, "");
+    const wrapped = compactBody.match(/.{1,64}/g)?.join("\n") ?? compactBody;
+    cleaned = `${header}\n${wrapped}\n${footer}\n`;
+  }
+
+  return cleaned || undefined;
 }
 
 function getAdminApp(): App {
@@ -24,13 +81,8 @@ function getAdminApp(): App {
 
   if (cachedAdminApp) return cachedAdminApp;
 
-  // Lazy-require firebase-admin/app so routes that do not touch Firebase Admin
-  // (such as public landing pages without a session cookie) never evaluate it at module load.
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const adminAppModule = require("firebase-admin/app") as typeof import("firebase-admin/app");
-
-  if (adminAppModule.getApps().length > 0) {
-    cachedAdminApp = adminAppModule.getApp();
+  if (getApps().length > 0) {
+    cachedAdminApp = getApp();
     return cachedAdminApp;
   }
 
@@ -40,33 +92,47 @@ function getAdminApp(): App {
   const clientEmail = process.env.FIREBASE_CLIENT_EMAIL?.trim();
   const privateKey = normalizeFirebasePrivateKey(process.env.FIREBASE_PRIVATE_KEY);
 
-  if (!projectId || !clientEmail || !privateKey) {
-    throw new Error(
-      "Missing FIREBASE_PROJECT_ID, FIREBASE_CLIENT_EMAIL, or FIREBASE_PRIVATE_KEY"
+  const missing: string[] = [];
+  if (!projectId) missing.push("FIREBASE_PROJECT_ID");
+  if (!clientEmail) missing.push("FIREBASE_CLIENT_EMAIL");
+  if (!privateKey) missing.push("FIREBASE_PRIVATE_KEY");
+
+  if (missing.length > 0) {
+    throw Errors.internal(
+      `Server Firebase Admin credentials are missing (${missing.join(", ")}). Add them in Vercel Project Settings -> Environment Variables and redeploy.`
     );
   }
 
-  cachedAdminApp = adminAppModule.initializeApp({
-    credential: adminAppModule.cert({
-      projectId,
-      clientEmail,
-      privateKey,
-    }),
-  });
+  if (!privateKey!.includes("BEGIN") || !privateKey!.includes("PRIVATE KEY")) {
+    throw Errors.internal(
+      "Server FIREBASE_PRIVATE_KEY is invalid (missing PEM header). Paste the full private_key from your Firebase service account JSON in Vercel Environment Variables and redeploy."
+    );
+  }
+
+  try {
+    cachedAdminApp = initializeApp({
+      credential: cert({
+        projectId: projectId!,
+        clientEmail: clientEmail!,
+        privateKey: privateKey!,
+      }),
+    });
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : "Failed to parse service account certificate";
+    throw Errors.internal(
+      `Firebase Admin initialization failed (${detail}). Check FIREBASE_CLIENT_EMAIL and FIREBASE_PRIVATE_KEY in Vercel Environment Variables.`
+    );
+  }
 
   return cachedAdminApp;
 }
 
 export function getAdminAuth(): Auth {
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const { getAuth } = require("firebase-admin/auth") as typeof import("firebase-admin/auth");
   return getAuth(getAdminApp());
 }
 
 export function getAdminDb(): Firestore {
   if (cachedAdminDb) return cachedAdminDb;
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const { getFirestore, initializeFirestore } = require("firebase-admin/firestore") as typeof import("firebase-admin/firestore");
   const app = getAdminApp();
   const preferRest = process.env.FIRESTORE_PREFER_REST !== "false";
   try {

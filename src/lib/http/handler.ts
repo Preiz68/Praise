@@ -73,11 +73,20 @@ export function verifySameOriginRequest(request: NextRequest): void {
       configuredAppHost = null;
     }
   }
+  const vercelUrl = process.env.VERCEL_URL?.trim().toLowerCase() || null;
+  const vercelProdUrl = process.env.VERCEL_PROJECT_PRODUCTION_URL?.trim().toLowerCase() || null;
+  const vercelBranchUrl = process.env.VERCEL_BRANCH_URL?.trim().toLowerCase() || null;
 
   const allowedHosts = new Set(
-    [forwardedHost, hostHeader, nextUrlHost, configuredAppHost].filter(
-      (h): h is string => Boolean(h)
-    )
+    [
+      forwardedHost,
+      hostHeader,
+      nextUrlHost,
+      configuredAppHost,
+      vercelUrl,
+      vercelProdUrl,
+      vercelBranchUrl,
+    ].filter((h): h is string => Boolean(h))
   );
 
   if (allowedHosts.size > 0 && !allowedHosts.has(originHost)) {

@@ -1,44 +1,54 @@
 import { NextResponse } from "next/server";
-import { getCurrentSessionProfile } from "@/modules/auth/server";
+import {
+  getAdminAuth,
+  getAdminDb,
+  normalizeFirebasePrivateKey,
+} from "@/lib/firebase/admin";
 import { logger } from "@/lib/observability/logger";
 
 export const dynamic = "force-dynamic";
 
 /**
  * Safe deployment diagnostic endpoint (never exposes secret values).
- * Redacts internal infrastructure details for unauthenticated callers in production
- * while preserving detailed diagnostics for authenticated administrators.
+ * Reports boolean environment flags and a sanitized diagnostic code so Vercel deployments
+ * can be verified immediately without exposing credentials or stack traces.
  */
 export async function GET() {
   let firebaseAdminReady = false;
+  let firebaseAuthReachable = false;
   let firestoreReachable = false;
-  let diagnosticError: string | null = null;
-  let privateKeyHasPemHeader = false;
-  let hasAdminPrivateKey = false;
-  let isAdminCaller = false;
+  let diagnosticCode: string | null = null;
+
+  const privateKey = normalizeFirebasePrivateKey(process.env.FIREBASE_PRIVATE_KEY);
+  const hasAdminPrivateKey = Boolean(privateKey);
+  const privateKeyHasPemHeader = Boolean(
+    privateKey?.includes("BEGIN") && privateKey?.includes("PRIVATE KEY")
+  );
 
   try {
-    const session = await getCurrentSessionProfile();
-    isAdminCaller = Boolean(session?.profile.is_active && session.profile.role === "admin");
-  } catch {
-    isAdminCaller = false;
-  }
-
-  try {
-    const { getAdminAuth, getAdminDb, normalizeFirebasePrivateKey } = await import(
-      "@/lib/firebase/admin"
-    );
-    const privateKey = normalizeFirebasePrivateKey(process.env.FIREBASE_PRIVATE_KEY);
-    hasAdminPrivateKey = Boolean(privateKey);
-    privateKeyHasPemHeader = Boolean(privateKey?.includes("BEGIN PRIVATE KEY"));
-
-    getAdminAuth();
+    const adminAuth = getAdminAuth();
     firebaseAdminReady = true;
+
+    await adminAuth.listUsers(1);
+    firebaseAuthReachable = true;
+
     await getAdminDb().collection("platform_settings").limit(1).get();
     firestoreReachable = true;
   } catch (err) {
-    diagnosticError = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
-    logger.error("Health check diagnostic failure", { route: "GET /api/health" }, err);
+    const code = (err as { code?: string | number } | null)?.code;
+    const msg = err instanceof Error ? err.message : String(err);
+    if (!hasAdminPrivateKey || !process.env.FIREBASE_CLIENT_EMAIL) {
+      diagnosticCode = "MISSING_FIREBASE_ADMIN_ENV";
+    } else if (!privateKeyHasPemHeader) {
+      diagnosticCode = "MALFORMED_FIREBASE_PRIVATE_KEY";
+    } else if (msg.includes("invalid_grant") || msg.includes("Invalid JWT Signature")) {
+      diagnosticCode = "SERVICE_ACCOUNT_KEY_REVOKED_OR_INVALID";
+    } else if (code) {
+      diagnosticCode = String(code);
+    } else {
+      diagnosticCode = "FIREBASE_CONNECTION_ERROR";
+    }
+    logger.error("Health check diagnostic failure", { route: "GET /api/health", diagnosticCode }, err);
   }
 
   const envCheck = {
@@ -52,37 +62,30 @@ export async function GET() {
     hasAdminClientEmail: Boolean(process.env.FIREBASE_CLIENT_EMAIL),
     hasAdminPrivateKey,
     privateKeyHasPemHeader,
+    projectIdsMatch:
+      !process.env.FIREBASE_PROJECT_ID ||
+      !process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID ||
+      process.env.FIREBASE_PROJECT_ID.trim() ===
+        process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID.trim(),
   };
 
   const ok =
     envCheck.hasPublicApiKey &&
     envCheck.hasPublicProjectId &&
+    envCheck.projectIdsMatch &&
     firebaseAdminReady &&
+    firebaseAuthReachable &&
     firestoreReachable;
-
-  const exposeVerboseDiagnostics = process.env.NODE_ENV !== "production" || isAdminCaller;
-
-  if (!exposeVerboseDiagnostics) {
-    return NextResponse.json(
-      {
-        ok,
-        status: ok ? "healthy" : "degraded",
-      },
-      { headers: { "Cache-Control": "no-store" } }
-    );
-  }
 
   return NextResponse.json(
     {
       ok,
       status: ok ? "healthy" : "misconfigured",
-      env: {
-        nodeVersion: process.version,
-        ...envCheck,
-      },
+      env: envCheck,
       firebaseAdminReady,
+      firebaseAuthReachable,
       firestoreReachable,
-      diagnosticError,
+      diagnosticCode,
     },
     { headers: { "Cache-Control": "no-store" } }
   );
