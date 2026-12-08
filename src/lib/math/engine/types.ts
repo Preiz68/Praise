@@ -4,8 +4,8 @@ export type AnswerFormat = "plain" | "latex";
 export interface AcceptedAnswerConfigItem {
   id?: string;
   expression: string;
-  format: AnswerFormat;
-  equivalenceMode: EquivalenceMode;
+  format?: AnswerFormat;
+  equivalenceMode?: EquivalenceMode;
   tolerance?: number;
   toleranceType?: "absolute" | "percentage";
 }
