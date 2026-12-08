@@ -20,6 +20,7 @@ import {
   Layers,
   Upload,
   History,
+  Clock,
 } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -49,6 +50,12 @@ import {
   parseCsvMatrix,
   type CsvColumnMapping,
 } from "@/modules/question-bank/csv-import";
+import {
+  DEFAULT_DIFFICULTY_TIMINGS,
+  formatDurationHuman,
+  resolveQuestionTiming,
+  type DifficultyTimingsMap,
+} from "@/lib/timing/difficulty";
 import { cn } from "@/lib/utils/cn";
 import type { QuestionDifficulty, QuestionType } from "@/types/domain";
 
@@ -120,6 +127,7 @@ function toImportPayload(
     questionType: d.questionType,
     promptMarkdown: d.promptMarkdown.trim(),
     difficulty: d.difficulty,
+    timeOverrideSeconds: d.timeOverrideSeconds ?? null,
     marks: d.marks,
     displayOrder,
     status: targetStatus,
@@ -179,7 +187,26 @@ export function BulkImportStudio() {
 
   const [defaultStatus, setDefaultStatus] = useState<"draft" | "needs_review">("draft");
   const [defaultDifficulty, setDefaultDifficulty] = useState<QuestionDifficulty>("medium");
+  const [applyDefaultDifficultyWhenMissing, setApplyDefaultDifficultyWhenMissing] = useState(false);
+  const [difficultyTimings, setDifficultyTimings] = useState<DifficultyTimingsMap>(
+    DEFAULT_DIFFICULTY_TIMINGS
+  );
   const [defaultMarks, setDefaultMarks] = useState("1");
+
+  useEffect(() => {
+    fetch("/api/admin/settings")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        const row = (data?.settings ?? []).find(
+          (s: { key: string; value?: { value?: Partial<DifficultyTimingsMap> } }) =>
+            s.key === "difficulty_timings"
+        );
+        if (row?.value?.value) {
+          setDifficultyTimings({ ...DEFAULT_DIFFICULTY_TIMINGS, ...row.value.value });
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   // Quick-create destination dialogs
   const [quickCreateMode, setQuickCreateMode] = useState<"subject" | "topic" | "set" | null>(null);
@@ -362,6 +389,8 @@ export function BulkImportStudio() {
     const result = parseBulkQuestions(rawText, {
       defaultMarks: Number.isFinite(marksNum) && marksNum > 0 ? marksNum : 1,
       defaultDifficulty,
+      applyDefaultDifficultyWhenMissing,
+      difficultyTimings,
       defaultStatus,
       existingPrompts,
     });
@@ -398,6 +427,8 @@ export function BulkImportStudio() {
     const parsed = mapCsvRowsToDrafts(csvHeaders, csvRows, csvMapping, {
       defaultMarks: Number.isFinite(marksNum) && marksNum > 0 ? marksNum : 1,
       defaultDifficulty,
+      applyDefaultDifficultyWhenMissing,
+      difficultyTimings,
       defaultStatus,
     });
     setDrafts(parsed);
@@ -428,6 +459,7 @@ export function BulkImportStudio() {
       duplicates: drafts.filter((d) => d.isDuplicate).length,
       invalidCount: withErrors.filter((x) => x.errors.length > 0).length,
       validCount: withErrors.filter((x) => x.errors.length === 0).length,
+      totalSeconds: drafts.reduce((sum, d) => sum + (d.effectiveDurationSeconds ?? 0), 0),
     };
   }, [drafts]);
 
@@ -487,7 +519,15 @@ export function BulkImportStudio() {
   }
 
   function applyBulkSelectionUpdate(
-    action: "delete" | "easy" | "medium" | "hard" | "draft" | "published" | "needs_review"
+    action:
+      | "delete"
+      | "easy"
+      | "medium"
+      | "hard"
+      | "very_hard"
+      | "draft"
+      | "published"
+      | "needs_review"
   ) {
     if (selectedIds.size === 0) return;
     if (action === "delete") {
@@ -495,9 +535,25 @@ export function BulkImportStudio() {
       setSelectedIds(new Set());
       return;
     }
-    if (action === "easy" || action === "medium" || action === "hard") {
+    if (action === "easy" || action === "medium" || action === "hard" || action === "very_hard") {
       setDrafts((prev) =>
-        prev.map((d) => (selectedIds.has(d.clientId) ? { ...d, difficulty: action } : d))
+        prev.map((d) => {
+          if (!selectedIds.has(d.clientId)) return d;
+          const resolved = resolveQuestionTiming({
+            difficulty: action,
+            timeOverrideSeconds: d.timeOverrideSeconds,
+            timingsConfig: difficultyTimings,
+          });
+          return {
+            ...d,
+            difficulty: action,
+            missingDifficulty: false,
+            difficultySource: "explicit",
+            defaultDifficultyDurationSeconds: resolved.defaultDifficultyDurationSeconds,
+            effectiveDurationSeconds: resolved.effectiveDurationSeconds,
+            timingSource: resolved.timingSource,
+          };
+        })
       );
       return;
     }
@@ -760,10 +816,19 @@ export function BulkImportStudio() {
               value={defaultDifficulty}
               onChange={(e) => setDefaultDifficulty(e.target.value as QuestionDifficulty)}
             >
-              <option value="easy">Easy</option>
-              <option value="medium">Medium</option>
-              <option value="hard">Hard</option>
+              <option value="easy">Easy ({difficultyTimings.easy}s)</option>
+              <option value="medium">Medium ({difficultyTimings.medium}s)</option>
+              <option value="hard">Hard ({difficultyTimings.hard}s)</option>
+              <option value="very_hard">Very Hard ({difficultyTimings.very_hard}s)</option>
             </Select>
+            <label className="flex items-center gap-1.5 pt-1 text-[11px] text-muted-foreground cursor-pointer">
+              <input
+                type="checkbox"
+                checked={applyDefaultDifficultyWhenMissing}
+                onChange={(e) => setApplyDefaultDifficultyWhenMissing(e.target.checked)}
+              />
+              Auto-apply when DIFFICULTY missing
+            </label>
           </div>
 
           <div className="space-y-1.5 sm:col-span-1 lg:col-span-2">
@@ -1176,18 +1241,75 @@ export function BulkImportStudio() {
                         <Select
                           aria-label={`Question ${idx + 1} difficulty`}
                           value={d.difficulty}
-                          onChange={(e) =>
-                            updateDraft(d.clientId, (prev) => ({
-                              ...prev,
-                              difficulty: e.target.value as QuestionDifficulty,
-                            }))
-                          }
-                          className="h-8 w-28 text-xs"
+                          onChange={(e) => {
+                            const nextDiff = e.target.value as QuestionDifficulty;
+                            updateDraft(d.clientId, (prev) => {
+                              const resolved = resolveQuestionTiming({
+                                difficulty: nextDiff,
+                                timeOverrideSeconds: prev.timeOverrideSeconds,
+                                timingsConfig: difficultyTimings,
+                              });
+                              return {
+                                ...prev,
+                                difficulty: nextDiff,
+                                missingDifficulty: false,
+                                difficultySource: "explicit",
+                                defaultDifficultyDurationSeconds:
+                                  resolved.defaultDifficultyDurationSeconds,
+                                effectiveDurationSeconds: resolved.effectiveDurationSeconds,
+                                timingSource: resolved.timingSource,
+                              };
+                            });
+                          }}
+                          className="h-8 w-32 text-xs"
                         >
-                          <option value="easy">Easy</option>
-                          <option value="medium">Medium</option>
-                          <option value="hard">Hard</option>
+                          <option value="easy">Easy ({difficultyTimings.easy}s)</option>
+                          <option value="medium">Medium ({difficultyTimings.medium}s)</option>
+                          <option value="hard">Hard ({difficultyTimings.hard}s)</option>
+                          <option value="very_hard">Very Hard ({difficultyTimings.very_hard}s)</option>
                         </Select>
+                        <div className="flex items-center gap-1 rounded-md border border-border/80 bg-secondary/45 px-2 py-1 text-xs">
+                          <Clock className="h-3 w-3 text-primary" />
+                          <span className="font-semibold tabular-nums">
+                            {d.effectiveDurationSeconds}s
+                          </span>
+                          <span className="text-[10px] text-muted-foreground">
+                            (
+                            {d.timingSource === "time_override"
+                              ? "override"
+                              : d.timingSource === "admin_difficulty"
+                                ? "custom diff."
+                                : "default"}
+                            )
+                          </span>
+                        </div>
+                        <Input
+                          aria-label={`Question ${idx + 1} time override seconds`}
+                          type="number"
+                          min={5}
+                          max={3600}
+                          placeholder="Override (s)"
+                          value={d.timeOverrideSeconds ?? ""}
+                          onChange={(e) => {
+                            const raw = e.target.value.trim();
+                            const override =
+                              raw && Number(raw) > 0 ? Math.round(Number(raw)) : null;
+                            updateDraft(d.clientId, (prev) => {
+                              const resolved = resolveQuestionTiming({
+                                difficulty: prev.difficulty,
+                                timeOverrideSeconds: override,
+                                timingsConfig: difficultyTimings,
+                              });
+                              return {
+                                ...prev,
+                                timeOverrideSeconds: resolved.timeOverrideSeconds,
+                                effectiveDurationSeconds: resolved.effectiveDurationSeconds,
+                                timingSource: resolved.timingSource,
+                              };
+                            });
+                          }}
+                          className="h-8 w-24 text-xs"
+                        />
                         <Input
                           aria-label={`Question ${idx + 1} marks`}
                           type="number"
@@ -1517,6 +1639,14 @@ export function BulkImportStudio() {
                             ))}
                           </div>
                         )}
+                        {d.questionType === "essay" && d.essayConfig.markingGuide.trim() && (
+                          <div className="rounded-lg border border-border/70 bg-card px-3 py-2 text-xs">
+                            <span className="font-semibold text-muted-foreground mr-1.5">
+                              Marking Guide Preview:
+                            </span>
+                            <MathText text={d.essayConfig.markingGuide} />
+                          </div>
+                        )}
                       </div>
                     )}
 
@@ -1539,7 +1669,10 @@ export function BulkImportStudio() {
                 <span className="font-semibold text-foreground">
                   {liveSummary.validCount} valid
                 </span>{" "}
-                of {liveSummary.total} parsed
+                of {liveSummary.total} parsed ·{" "}
+                <span className="font-medium text-primary tabular-nums">
+                  Total time: {liveSummary.totalSeconds}s ({formatDurationHuman(liveSummary.totalSeconds)})
+                </span>
                 {liveSummary.invalidCount > 0 && (
                   <span className="ml-2 text-rose-600 font-medium">
                     ({liveSummary.invalidCount} unresolved — will stay in review queue)

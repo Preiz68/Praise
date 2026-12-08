@@ -105,6 +105,17 @@
   animation: mg-overlay-in 150ms ease-out;
 }
 
+.katex-display {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-block: 0.25rem;
+}
+
+.katex {
+  max-width: 100%;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   ::before,

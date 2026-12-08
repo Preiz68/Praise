@@ -2,10 +2,19 @@ import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { requireAdmin, logAdminAudit } from "@/modules/auth/server";
 import { getAdminDb } from "@/lib/firebase/admin";
+import { DEFAULT_DIFFICULTY_TIMINGS } from "@/lib/timing/difficulty";
 
 const settingsUpdateSchema = z.object({
-  maxHeartbeatCapSeconds: z.number().int().min(15).max(120),
-  inactivityTimeoutSeconds: z.number().int().min(30).max(300),
+  maxHeartbeatCapSeconds: z.number().int().min(15).max(120).optional(),
+  inactivityTimeoutSeconds: z.number().int().min(30).max(300).optional(),
+  difficultyTimings: z
+    .object({
+      easy: z.number().int().min(5).max(3600),
+      medium: z.number().int().min(5).max(3600),
+      hard: z.number().int().min(5).max(3600),
+      very_hard: z.number().int().min(5).max(3600),
+    })
+    .optional(),
 });
 
 export async function GET() {
@@ -18,6 +27,14 @@ export async function GET() {
     value: { value: d.data().value },
     updated_at: d.data().updated_at,
   }));
+
+  if (!settings.some((s) => s.key === "difficulty_timings")) {
+    settings.push({
+      key: "difficulty_timings",
+      value: { value: DEFAULT_DIFFICULTY_TIMINGS },
+      updated_at: null,
+    });
+  }
 
   return NextResponse.json({ settings });
 }
@@ -45,17 +62,29 @@ export async function PATCH(request: NextRequest) {
   const now = new Date().toISOString();
   const batch = db.batch();
 
-  batch.set(db.collection("platform_settings").doc("max_heartbeat_cap_seconds"), {
-    value: parsed.data.maxHeartbeatCapSeconds,
-    updated_by: auth.ctx.userId,
-    updated_at: now,
-  });
+  if (parsed.data.maxHeartbeatCapSeconds !== undefined) {
+    batch.set(db.collection("platform_settings").doc("max_heartbeat_cap_seconds"), {
+      value: parsed.data.maxHeartbeatCapSeconds,
+      updated_by: auth.ctx.userId,
+      updated_at: now,
+    });
+  }
 
-  batch.set(db.collection("platform_settings").doc("inactivity_timeout_seconds"), {
-    value: parsed.data.inactivityTimeoutSeconds,
-    updated_by: auth.ctx.userId,
-    updated_at: now,
-  });
+  if (parsed.data.inactivityTimeoutSeconds !== undefined) {
+    batch.set(db.collection("platform_settings").doc("inactivity_timeout_seconds"), {
+      value: parsed.data.inactivityTimeoutSeconds,
+      updated_by: auth.ctx.userId,
+      updated_at: now,
+    });
+  }
+
+  if (parsed.data.difficultyTimings !== undefined) {
+    batch.set(db.collection("platform_settings").doc("difficulty_timings"), {
+      value: parsed.data.difficultyTimings,
+      updated_by: auth.ctx.userId,
+      updated_at: now,
+    });
+  }
 
   await batch.commit();
 

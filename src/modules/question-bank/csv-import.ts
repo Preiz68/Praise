@@ -1,4 +1,13 @@
-import type { ParsedQuestionDraft } from "@/modules/question-bank/bulk-parser";
+import {
+  collectDraftMathReviewReasons,
+  type ParsedQuestionDraft,
+} from "@/modules/question-bank/bulk-parser";
+import {
+  DEFAULT_DIFFICULTY_TIMINGS,
+  normalizeDifficultyValue,
+  resolveQuestionTiming,
+  type DifficultyTimingsMap,
+} from "@/lib/timing/difficulty";
 import type { QuestionDifficulty, QuestionType } from "@/types/domain";
 
 export interface CsvColumnMapping {
@@ -95,7 +104,13 @@ export function mapCsvRowsToDrafts(
   headers: string[],
   rows: string[][],
   mapping: CsvColumnMapping,
-  defaults: { defaultMarks: number; defaultDifficulty: QuestionDifficulty; defaultStatus: "draft" | "needs_review" | "published" }
+  defaults: {
+    defaultMarks: number;
+    defaultDifficulty: QuestionDifficulty;
+    defaultStatus: "draft" | "needs_review" | "published";
+    applyDefaultDifficultyWhenMissing?: boolean;
+    difficultyTimings?: DifficultyTimingsMap;
+  }
 ): ParsedQuestionDraft[] {
   const idxMap = new Map<string, number>();
   headers.forEach((h, i) => idxMap.set(h, i));
@@ -133,8 +148,14 @@ export function mapCsvRowsToDrafts(
       questionType = "mcq";
     }
 
-    const difficulty: QuestionDifficulty =
-      diffRaw === "easy" || diffRaw === "hard" ? diffRaw : defaults.defaultDifficulty;
+    const normalizedCsvDiff = normalizeDifficultyValue(diffRaw);
+    const missingDifficulty = !normalizedCsvDiff && !defaults.applyDefaultDifficultyWhenMissing;
+    const difficulty: QuestionDifficulty = normalizedCsvDiff ?? defaults.defaultDifficulty;
+    const difficultySource: ParsedQuestionDraft["difficultySource"] = normalizedCsvDiff
+      ? "explicit"
+      : defaults.applyDefaultDifficultyWhenMissing
+        ? "default_fallback"
+        : "missing";
     const marks = Number.isFinite(marksRaw) && marksRaw > 0 ? marksRaw : defaults.defaultMarks;
 
     const reviewReasons: string[] = [];
@@ -168,6 +189,30 @@ export function mapCsvRowsToDrafts(
     if (promptMarkdown.length < 3) {
       parseErrors.push("Question prompt is empty or too short.");
     }
+    if (missingDifficulty) {
+      reviewReasons.push("Missing difficulty column value. Assign EASY, MEDIUM, HARD, or VERY_HARD.");
+    }
+
+    const resolvedTiming = resolveQuestionTiming({
+      difficulty,
+      timingsConfig: defaults.difficultyTimings ?? DEFAULT_DIFFICULTY_TIMINGS,
+    });
+
+    const shortAlts = alternativesRaw
+      ? alternativesRaw.split(/[|;]/).map((s) => s.trim()).filter(Boolean)
+      : [];
+
+    reviewReasons.push(
+      ...collectDraftMathReviewReasons({
+        promptMarkdown,
+        options,
+        shortExpected: questionType === "short_answer" ? answerRaw : "",
+        shortAlternatives: shortAlts,
+        markingGuide,
+        expectedEssayAnswer: questionType === "essay" ? answerRaw : "",
+        explanationPrivate,
+      })
+    );
 
     const needsReview = reviewReasons.length > 0 || parseErrors.length > 0;
 
@@ -177,6 +222,12 @@ export function mapCsvRowsToDrafts(
       questionType,
       promptMarkdown,
       difficulty,
+      difficultySource,
+      missingDifficulty,
+      timeOverrideSeconds: resolvedTiming.timeOverrideSeconds,
+      defaultDifficultyDurationSeconds: resolvedTiming.defaultDifficultyDurationSeconds,
+      effectiveDurationSeconds: resolvedTiming.effectiveDurationSeconds,
+      timingSource: resolvedTiming.timingSource,
       marks,
       status: needsReview ? "needs_review" : defaults.defaultStatus,
       needsReview,

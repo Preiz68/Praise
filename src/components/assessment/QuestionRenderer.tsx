@@ -4,6 +4,7 @@ import React from "react";
 import Image from "next/image";
 import { Check } from "lucide-react";
 import { MathText } from "@/components/math/MathText";
+import { StudentMathInput } from "@/components/math/StudentMathInput";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
@@ -54,10 +55,11 @@ export function buildAnswerPayload(
   };
 }
 
-const DIFFICULTY_VARIANT: Record<string, "success" | "secondary" | "warning"> = {
+const DIFFICULTY_VARIANT: Record<string, "success" | "secondary" | "warning" | "destructive"> = {
   easy: "success",
   medium: "secondary",
   hard: "warning",
+  very_hard: "destructive",
 };
 
 export function QuestionRenderer({
@@ -88,13 +90,13 @@ export function QuestionRenderer({
         </Badge>
         <Badge
           variant={DIFFICULTY_VARIANT[question.difficulty] ?? "secondary"}
-          className="capitalize"
+          className="uppercase"
         >
-          {question.difficulty}
+          {question.difficulty.replace("_", " ")}
         </Badge>
       </div>
 
-      <div className="text-base sm:text-[1.125rem] font-medium leading-[1.65] tracking-[-0.01em] text-foreground">
+      <div className="min-w-0 text-base sm:text-[1.125rem] font-medium leading-[1.65] tracking-[-0.01em] text-foreground">
         <MathText text={question.prompt_markdown} />
       </div>
 
@@ -155,7 +157,7 @@ export function QuestionRenderer({
                 >
                   {opt.option_label}
                 </span>
-                <span className="flex-1 pt-0.5 text-sm sm:text-base leading-relaxed text-foreground">
+                <span className="min-w-0 flex-1 pt-0.5 text-sm sm:text-base leading-relaxed text-foreground">
                   <MathText text={opt.option_text} />
                 </span>
                 <span
@@ -178,16 +180,13 @@ export function QuestionRenderer({
       {question.question_type === "short_answer" && (
         <div className="space-y-2">
           <Label htmlFor="short-answer-input">Your Answer</Label>
-          <Input
+          <StudentMathInput
             id="short-answer-input"
             value={textAnswer}
             disabled={disabled}
             maxLength={question.max_length ?? undefined}
-            onChange={(e) => onChangeTextAnswer(e.target.value)}
-            onKeyDown={handleInputKeyDown}
-            placeholder="Type your concise answer..."
-            autoComplete="off"
-            className="h-11 text-base"
+            onChange={onChangeTextAnswer}
+            onEnterSubmit={onEnterSubmit}
           />
           {question.max_length && (
             <p className="text-xs text-muted-foreground">

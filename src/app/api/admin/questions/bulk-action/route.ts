@@ -16,7 +16,7 @@ const bulkActionSchema = z.object({
     "delete",
   ]),
   targetQuestionSetId: docIdSchema.optional(),
-  difficulty: z.enum(["easy", "medium", "hard"]).optional(),
+  difficulty: z.enum(["easy", "medium", "hard", "very_hard"]).optional(),
   marks: z.number().min(0.5).max(1000).optional(),
   status: z.enum(["draft", "needs_review", "published", "archived"]).optional(),
 });

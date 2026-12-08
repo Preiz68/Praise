@@ -2,6 +2,7 @@ import { logAdminAudit } from "@/modules/auth/server";
 import { getAdminDb } from "@/lib/firebase/admin";
 import { createProtectedRoute, Errors } from "@/lib/http/handler";
 import { docIdSchema, questionInputSchema } from "@/lib/validation/schemas";
+import { buildShortAnswerFirestoreRows } from "@/modules/answer-verification/migration";
 
 const updateQuestionSchema = questionInputSchema.partial();
 
@@ -80,6 +81,12 @@ export const PATCH = createProtectedRoute<typeof updateQuestionSchema, { id: str
     if (body.questionType !== undefined) updates.question_type = body.questionType;
     if (body.promptMarkdown !== undefined) updates.prompt_markdown = body.promptMarkdown;
     if (body.difficulty !== undefined) updates.difficulty = body.difficulty;
+    if (body.timeOverrideSeconds !== undefined) {
+      updates.time_override_seconds =
+        typeof body.timeOverrideSeconds === "number" && body.timeOverrideSeconds > 0
+          ? body.timeOverrideSeconds
+          : null;
+    }
     if (body.marks !== undefined) updates.marks = body.marks;
     if (body.displayOrder !== undefined) updates.display_order = body.displayOrder;
     if (body.status !== undefined) updates.status = body.status;
@@ -141,23 +148,9 @@ export const PATCH = createProtectedRoute<typeof updateQuestionSchema, { id: str
         }
       }
     } else if (body.shortAnswers) {
-      const allTexts = [body.shortAnswers.expected, ...body.shortAnswers.alternatives];
-      for (const txt of allTexts) {
-        batch.set(db.collection("accepted_answers").doc(), {
-          question_id: params.id,
-          correct_option_id: null,
-          answer_text: txt,
-          case_sensitive: body.shortAnswers.caseSensitive,
-          trim_whitespace: body.shortAnswers.trimWhitespace,
-          collapse_whitespace: body.shortAnswers.collapseWhitespace,
-          max_length: body.shortAnswers.maxLength ?? null,
-          numeric_value: null,
-          numeric_tolerance: 0,
-          tolerance_type: "absolute",
-          expected_unit: null,
-          unit_required: false,
-          created_at: now,
-        });
+      const rows = buildShortAnswerFirestoreRows(params.id, body.shortAnswers, now);
+      for (const row of rows) {
+        batch.set(db.collection("accepted_answers").doc(), row);
       }
     } else if (body.numericalAnswer) {
       batch.set(db.collection("accepted_answers").doc(), {

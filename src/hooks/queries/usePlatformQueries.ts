@@ -118,8 +118,14 @@ export function useUpdateAdminSettingsMutation() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (payload: {
-      maxHeartbeatCapSeconds: number;
-      inactivityTimeoutSeconds: number;
+      maxHeartbeatCapSeconds?: number;
+      inactivityTimeoutSeconds?: number;
+      difficultyTimings?: {
+        easy: number;
+        medium: number;
+        hard: number;
+        very_hard: number;
+      };
     }) =>
       apiFetch<{ ok: boolean }>("/api/admin/settings", {
         method: "PATCH",

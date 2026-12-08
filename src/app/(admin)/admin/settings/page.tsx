@@ -1,7 +1,13 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
-import { Save, Loader2, ShieldCheck, Lock, CheckCircle2 } from "lucide-react";
+import { Save, Loader2, ShieldCheck, Lock, CheckCircle2, Clock } from "lucide-react";
+import {
+  DEFAULT_DIFFICULTY_TIMINGS,
+  DIFFICULTY_LABELS,
+  DIFFICULTY_LEVELS,
+  type DifficultyTimingsMap,
+} from "@/lib/timing/difficulty";
 import {
   useAdminSettingsQuery,
   useUpdateAdminSettingsMutation,
@@ -21,6 +27,7 @@ export default function AdminSettingsPage() {
   const serverDefaults = useMemo(() => {
     let cap = 45;
     let timeout = 60;
+    let timings: DifficultyTimingsMap = { ...DEFAULT_DIFFICULTY_TIMINGS };
     for (const row of data?.settings ?? []) {
       if (row.key === "max_heartbeat_cap_seconds" && row.value?.value) {
         cap = Number(row.value.value);
@@ -28,14 +35,22 @@ export default function AdminSettingsPage() {
       if (row.key === "inactivity_timeout_seconds" && row.value?.value) {
         timeout = Number(row.value.value);
       }
+      if (row.key === "difficulty_timings" && row.value?.value) {
+        timings = {
+          ...DEFAULT_DIFFICULTY_TIMINGS,
+          ...(row.value.value as Partial<DifficultyTimingsMap>),
+        };
+      }
     }
-    return { cap, timeout };
+    return { cap, timeout, timings };
   }, [data?.settings]);
 
   const [maxCapOverride, setMaxCapOverride] = useState<number | null>(null);
   const [inactivityOverride, setInactivityOverride] = useState<number | null>(null);
+  const [timingsOverride, setTimingsOverride] = useState<DifficultyTimingsMap | null>(null);
   const maxCap = maxCapOverride ?? serverDefaults.cap;
   const inactivityTimeout = inactivityOverride ?? serverDefaults.timeout;
+  const difficultyTimings = timingsOverride ?? serverDefaults.timings;
 
   const setMaxCap = (val: number) => setMaxCapOverride(val);
   const setInactivityTimeout = (val: number) => setInactivityOverride(val);
@@ -50,6 +65,7 @@ export default function AdminSettingsPage() {
       await updateSettings.mutateAsync({
         maxHeartbeatCapSeconds: Number(maxCap),
         inactivityTimeoutSeconds: Number(inactivityTimeout),
+        difficultyTimings,
       });
       setMessage({ type: "success", text: "Platform settings saved and audited." });
     } catch (err) {
@@ -174,6 +190,41 @@ export default function AdminSettingsPage() {
                 <p className="text-xs text-muted-foreground">
                   Pauses active study timers when no user input occurs within 30–300 seconds.
                 </p>
+              </div>
+
+              <div className="space-y-2.5 border-t border-border pt-4">
+                <div className="flex items-center gap-2">
+                  <Clock className="h-4 w-4 text-primary" />
+                  <Label className="text-sm font-semibold">
+                    Difficulty-Based Question Timing (seconds)
+                  </Label>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  Default allocated time per question by difficulty. Changes apply only to future
+                  assessment attempts and never alter active or historical attempts.
+                </p>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {DIFFICULTY_LEVELS.map((diffKey) => (
+                    <div key={diffKey} className="space-y-1">
+                      <Label htmlFor={`diff-time-${diffKey}`} className="text-xs">
+                        {DIFFICULTY_LABELS[diffKey]} (default {DEFAULT_DIFFICULTY_TIMINGS[diffKey]}s)
+                      </Label>
+                      <Input
+                        id={`diff-time-${diffKey}`}
+                        type="number"
+                        min={5}
+                        max={3600}
+                        value={difficultyTimings[diffKey]}
+                        onChange={(e) =>
+                          setTimingsOverride({
+                            ...difficultyTimings,
+                            [diffKey]: Number(e.target.value),
+                          })
+                        }
+                      />
+                    </div>
+                  ))}
+                </div>
               </div>
 
               <Button type="submit" disabled={updateSettings.isPending}>

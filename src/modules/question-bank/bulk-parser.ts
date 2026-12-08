@@ -1,4 +1,12 @@
 import type { QuestionDifficulty, QuestionType } from "@/types/domain";
+import { validateMathExpressions } from "@/lib/math/latex";
+import {
+  DEFAULT_DIFFICULTY_TIMINGS,
+  normalizeDifficultyValue,
+  resolveQuestionTiming,
+  type DifficultyTimingsMap,
+  type QuestionTimingSource,
+} from "@/lib/timing/difficulty";
 
 export interface ParsedMcqOption {
   label: string;
@@ -12,6 +20,12 @@ export interface ParsedQuestionDraft {
   questionType: QuestionType;
   promptMarkdown: string;
   difficulty: QuestionDifficulty;
+  difficultySource: "explicit" | "default_fallback" | "missing";
+  missingDifficulty: boolean;
+  timeOverrideSeconds: number | null;
+  defaultDifficultyDurationSeconds: number;
+  effectiveDurationSeconds: number;
+  timingSource: QuestionTimingSource;
   marks: number;
   status: "draft" | "needs_review" | "published";
   needsReview: boolean;
@@ -56,6 +70,8 @@ export interface BulkParseSummary {
   essayCount: number;
   needsReviewCount: number;
   missingAnswerCount: number;
+  missingDifficultyCount: number;
+  totalAllocatedSeconds: number;
   duplicateCount: number;
   errorCount: number;
 }
@@ -68,6 +84,8 @@ export interface BulkParseResult {
 export interface BulkParseOptions {
   defaultMarks?: number;
   defaultDifficulty?: QuestionDifficulty;
+  applyDefaultDifficultyWhenMissing?: boolean;
+  difficultyTimings?: DifficultyTimingsMap;
   defaultStatus?: "draft" | "needs_review" | "published";
   existingPrompts?: readonly string[];
 }
@@ -79,9 +97,13 @@ const EXPLICIT_TYPE_LINE_REGEX =
 const OPTION_LINE_REGEX = /^([A-Ha-h])\s*[.)]\s+(.+)$/;
 const INLINE_OPTIONS_SPLIT_REGEX = /\s+(?=[A-Ha-h]\s*[.)]\s+)/;
 const ANSWER_LINE_REGEX =
-  /^(?:ANSWER|ANS|KEY|CORRECT\s*ANSWER)\s*:\s*(.+)$/i;
+  /^(?:ANSWER|ANS|KEY|CORRECT(?:\s*ANSWER)?)\s*:\s*(.+)$/i;
+const MODE_LINE_REGEX = /^MODE\s*:\s*(SINGLE|MULTIPLE)\s*$/i;
 const MARKS_LINE_REGEX = /^(?:MARKS|POINTS|SCORE)\s*:\s*(\d+(?:\.\d+)?)\s*$/i;
-const DIFFICULTY_LINE_REGEX = /^(?:DIFFICULTY|LEVEL)\s*:\s*(easy|medium|hard)\s*$/i;
+const DIFFICULTY_LINE_REGEX =
+  /^(?:DIFFICULTY|LEVEL)\s*:\s*(easy|medium|hard|very[_\s-]?hard)\s*$/i;
+const TIME_OVERRIDE_LINE_REGEX =
+  /^(?:TIME[_\s]?OVERRIDE|TIME)\s*:\s*(\d+)\s*(?:s|sec|secs|seconds?)?\s*$/i;
 const EXPLANATION_LINE_REGEX = /^(?:EXPLANATION|NOTE|NOTES)\s*:\s*(.*)$/i;
 const MARKING_GUIDE_HEADER_REGEX = /^(?:MARKING[_\s]?GUIDE|RUBRIC)\s*:\s*(.*)$/i;
 const EXPECTED_ANSWER_HEADER_REGEX = /^(?:EXPECTED[_\s]?ANSWER|MODEL[_\s]?ANSWER)\s*:\s*(.*)$/i;
@@ -90,6 +112,93 @@ const QUESTION_FIELD_REGEX = /^QUESTION\s*:\s*(.*)$/i;
 // Clear fill-in-the-blank markers: 3+ underscores, [ANSWER], [BLANK], or spaced hyphens "- - -"
 const BLANK_MARKER_REGEX = /(?:_{3,}|\[ANSWER\]|\[BLANK\]|(?:\s|^)-\s+-\s+-(?:\s|$|[.,;!?]))/i;
 const ESSAY_INLINE_TAG_REGEX = /^(?:\[(?:ESSAY|LONG\s*ANSWER|LONG\s*TEXT)\]|(?:ESSAY|LONG\s*ANSWER)\s*:)\s*/i;
+
+function splitShortAnswerAlternatives(raw: string): string[] {
+  const parts: string[] = [];
+  let current = "";
+  let inDollar = false;
+  let inDoubleDollar = false;
+  let braceDepth = 0;
+
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i]!;
+    if (ch === "\\" && i + 1 < raw.length) {
+      current += ch + raw[i + 1]!;
+      i++;
+      continue;
+    }
+    if (ch === "$" && raw[i + 1] === "$") {
+      inDoubleDollar = !inDoubleDollar;
+      current += "$$";
+      i++;
+      continue;
+    }
+    if (ch === "$" && !inDoubleDollar) {
+      inDollar = !inDollar;
+      current += ch;
+      continue;
+    }
+    if (ch === "{") braceDepth++;
+    else if (ch === "}" && braceDepth > 0) braceDepth--;
+
+    const insideMath = inDollar || inDoubleDollar || braceDepth > 0;
+    if (!insideMath) {
+      if (ch === "|" || ch === ";") {
+        if (current.trim()) parts.push(current.trim());
+        current = "";
+        continue;
+      }
+      if (ch === "/" && raw[i + 1] === "/") {
+        if (current.trim()) parts.push(current.trim());
+        current = "";
+        i++;
+        continue;
+      }
+    }
+    current += ch;
+  }
+  if (current.trim()) parts.push(current.trim());
+  return parts;
+}
+
+/**
+ * Validates mathematical notation across all question fields without modifying source LaTeX.
+ * Returns human-readable review reasons for any malformed expressions.
+ */
+export function collectDraftMathReviewReasons(fields: {
+  promptMarkdown: string;
+  options: readonly { label: string; text: string }[];
+  shortExpected?: string;
+  shortAlternatives?: readonly string[];
+  markingGuide?: string;
+  expectedEssayAnswer?: string;
+  explanationPrivate?: string;
+}): string[] {
+  const reasons: string[] = [];
+  const check = (label: string, text: string | undefined) => {
+    if (!text || !text.trim()) return;
+    const res = validateMathExpressions(text);
+    if (!res.valid) {
+      for (const issue of res.issues) {
+        reasons.push(`Malformed math in ${label}: ${issue.message}`);
+      }
+    }
+  };
+
+  check("question prompt", fields.promptMarkdown);
+  for (const opt of fields.options) {
+    check(`option ${opt.label}`, opt.text);
+  }
+  check("short answer", fields.shortExpected);
+  for (const alt of fields.shortAlternatives ?? []) {
+    check("short-answer alternative", alt);
+  }
+  check("marking guide", fields.markingGuide);
+  check("expected model answer", fields.expectedEssayAnswer);
+  check("explanation", fields.explanationPrivate);
+
+  return reasons;
+}
 
 function normalizeForDuplicateCheck(text: string): string {
   return text
@@ -122,6 +231,13 @@ function splitIntoRawBlocks(rawInput: string): string[] {
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
     const trimmed = line.trim();
+
+    if (/^-{3,}$/.test(trimmed)) {
+      if (sawContentInBlock) {
+        flushBlock();
+      }
+      continue;
+    }
 
     if (!trimmed) {
       // Blank line: if we already saw an ANSWER line or we have a complete block and next non-empty line starts a new question or type, split
@@ -167,7 +283,11 @@ function splitIntoRawBlocks(rawInput: string): string[] {
         .reverse()
         .find((l) => l.trim().length > 0)
         ?.trim();
-      if (prevNonEmpty && EXPLICIT_TYPE_LINE_REGEX.test(prevNonEmpty) && !isExplicitType) {
+      if (
+        prevNonEmpty &&
+        (EXPLICIT_TYPE_LINE_REGEX.test(prevNonEmpty) || DIFFICULTY_LINE_REGEX.test(prevNonEmpty)) &&
+        !isExplicitType
+      ) {
         currentLines.push(line);
         sawContentInBlock = true;
         continue;
@@ -218,13 +338,24 @@ function mapExplicitType(raw: string): QuestionType {
 function parseSingleBlock(
   rawBlock: string,
   index: number,
-  options: Required<Pick<BulkParseOptions, "defaultMarks" | "defaultDifficulty" | "defaultStatus">>
+  options: Required<
+    Pick<
+      BulkParseOptions,
+      | "defaultMarks"
+      | "defaultDifficulty"
+      | "defaultStatus"
+      | "applyDefaultDifficultyWhenMissing"
+      | "difficultyTimings"
+    >
+  >
 ): ParsedQuestionDraft {
   const lines = rawBlock.split("\n");
   let questionNumber: string | null = null;
   let explicitType: QuestionType | null = null;
   let marks = options.defaultMarks;
   let difficulty: QuestionDifficulty = options.defaultDifficulty;
+  let sawExplicitDifficulty = false;
+  let timeOverrideSeconds: number | null = null;
   let explanationPrivate = "";
   let answerRaw: string | null = null;
   const markingGuideLines: string[] = [];
@@ -266,7 +397,25 @@ function parseSingleBlock(
 
     const diffMatch = DIFFICULTY_LINE_REGEX.exec(trimmed);
     if (diffMatch) {
-      difficulty = diffMatch[1]!.toLowerCase() as QuestionDifficulty;
+      const normalizedDiff = normalizeDifficultyValue(diffMatch[1]);
+      if (normalizedDiff) {
+        difficulty = normalizedDiff;
+        sawExplicitDifficulty = true;
+      }
+      mode = "prompt";
+      continue;
+    }
+
+    if (MODE_LINE_REGEX.test(trimmed)) {
+      continue;
+    }
+
+    const timeMatch = TIME_OVERRIDE_LINE_REGEX.exec(trimmed);
+    if (timeMatch) {
+      const secs = Number(timeMatch[1]);
+      if (Number.isFinite(secs) && secs >= 5 && secs <= 3600) {
+        timeOverrideSeconds = Math.round(secs);
+      }
       mode = "prompt";
       continue;
     }
@@ -362,6 +511,17 @@ function parseSingleBlock(
       if (numMatch) {
         questionNumber = numMatch[1] ?? numMatch[2] ?? null;
         let rest = (numMatch[3] ?? "").trim();
+        if (EXPLICIT_TYPE_LINE_REGEX.test(rest)) {
+          const typeM = EXPLICIT_TYPE_LINE_REGEX.exec(rest);
+          if (typeM) {
+            const rawT = typeM[1]!.toUpperCase().replace(/\s+/g, "_");
+            if (rawT.includes("MCQ") || rawT.includes("MULTIPLE")) explicitType = "mcq";
+            else if (rawT.includes("NUM")) explicitType = "numerical";
+            else if (rawT.includes("ESSAY") || rawT.includes("LONG")) explicitType = "essay";
+            else explicitType = "short_answer";
+          }
+          continue;
+        }
         if (ESSAY_INLINE_TAG_REGEX.test(rest)) {
           explicitType = "essay";
           rest = rest.replace(ESSAY_INLINE_TAG_REGEX, "").trim();
@@ -446,10 +606,7 @@ function parseSingleBlock(
     }
   } else if (detectedType === "short_answer") {
     if (answerRaw) {
-      const parts = answerRaw
-        .split(/\s*(?:\||;|\/{2})\s*/)
-        .map((s) => s.trim())
-        .filter(Boolean);
+      const parts = splitShortAnswerAlternatives(answerRaw);
       shortExpected = parts[0] ?? "";
       shortAlternatives = parts.slice(1);
     } else {
@@ -480,6 +637,37 @@ function parseSingleBlock(
     parseErrors.push("Question text is empty or too short.");
   }
 
+  let missingDifficulty = false;
+  let difficultySource: ParsedQuestionDraft["difficultySource"] = "explicit";
+  if (!sawExplicitDifficulty) {
+    if (options.applyDefaultDifficultyWhenMissing) {
+      difficultySource = "default_fallback";
+    } else {
+      missingDifficulty = true;
+      difficultySource = "missing";
+      reviewReasons.push(
+        "Missing DIFFICULTY declaration. Assign EASY, MEDIUM, HARD, or VERY_HARD before publishing."
+      );
+    }
+  }
+
+  const resolvedTiming = resolveQuestionTiming({
+    difficulty,
+    timeOverrideSeconds,
+    timingsConfig: options.difficultyTimings,
+  });
+
+  const mathReasons = collectDraftMathReviewReasons({
+    promptMarkdown,
+    options: parsedOptions,
+    shortExpected,
+    shortAlternatives,
+    markingGuide,
+    expectedEssayAnswer,
+    explanationPrivate,
+  });
+  reviewReasons.push(...mathReasons);
+
   const needsReview = reviewReasons.length > 0 || parseErrors.length > 0;
 
   return {
@@ -488,6 +676,12 @@ function parseSingleBlock(
     questionType: detectedType,
     promptMarkdown,
     difficulty,
+    difficultySource,
+    missingDifficulty,
+    timeOverrideSeconds: resolvedTiming.timeOverrideSeconds,
+    defaultDifficultyDurationSeconds: resolvedTiming.defaultDifficultyDurationSeconds,
+    effectiveDurationSeconds: resolvedTiming.effectiveDurationSeconds,
+    timingSource: resolvedTiming.timingSource,
     marks,
     status: needsReview ? "needs_review" : options.defaultStatus,
     needsReview,
@@ -537,6 +731,8 @@ export function parseBulkQuestions(
   const defaultMarks = options.defaultMarks ?? 1;
   const defaultDifficulty = options.defaultDifficulty ?? "medium";
   const defaultStatus = options.defaultStatus ?? "draft";
+  const applyDefaultDifficultyWhenMissing = options.applyDefaultDifficultyWhenMissing ?? false;
+  const difficultyTimings = options.difficultyTimings ?? DEFAULT_DIFFICULTY_TIMINGS;
 
   const blocks = splitIntoRawBlocks(rawText);
   const existingSet = new Set(
@@ -549,6 +745,8 @@ export function parseBulkQuestions(
       defaultMarks,
       defaultDifficulty,
       defaultStatus,
+      applyDefaultDifficultyWhenMissing,
+      difficultyTimings,
     });
 
     const norm = normalizeForDuplicateCheck(draft.promptMarkdown);
@@ -584,6 +782,8 @@ export function parseBulkQuestions(
     essayCount: questions.filter((q) => q.questionType === "essay").length,
     needsReviewCount: questions.filter((q) => q.needsReview).length,
     missingAnswerCount: questions.filter((q) => q.missingAnswerKey).length,
+    missingDifficultyCount: questions.filter((q) => q.missingDifficulty).length,
+    totalAllocatedSeconds: questions.reduce((acc, q) => acc + q.effectiveDurationSeconds, 0),
     duplicateCount: questions.filter((q) => q.isDuplicate).length,
     errorCount: questions.filter((q) => q.parseErrors.length > 0).length,
   };

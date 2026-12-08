@@ -5,7 +5,12 @@ import {
   sanitizedQuestionOutputSchema,
 } from "@/lib/validation/schemas";
 import { Errors } from "@/lib/http/errors";
-import type { SanitizedQuestionDTO } from "@/types/domain";
+import { buildShortAnswerFirestoreRows } from "@/modules/answer-verification/migration";
+import {
+  getDifficultyTimingsConfig,
+  resolveQuestionTiming,
+} from "@/modules/timing-engine";
+import type { QuestionDifficulty, SanitizedQuestionDTO } from "@/types/domain";
 import type { z } from "zod";
 
 export type QuestionInput = z.input<typeof questionInputSchema>;
@@ -20,17 +25,21 @@ export async function fetchSanitizedQuestionsByIds(
   if (orderedQuestionIds.length === 0) return [];
 
   const db = getAdminDb();
-  const questionMap = await fetchDocsByIds<{
-    question_type: string;
-    prompt_markdown: string;
-    difficulty: string;
-    display_order: number;
-    marks?: number;
-    essay_config?: {
-      min_words?: number | null;
-      max_words?: number | null;
-    } | null;
-  }>(db.collection("questions"), orderedQuestionIds);
+  const [questionMap, timingsConfig] = await Promise.all([
+    fetchDocsByIds<{
+      question_type: string;
+      prompt_markdown: string;
+      difficulty: string;
+      time_override_seconds?: number | null;
+      display_order: number;
+      marks?: number;
+      essay_config?: {
+        min_words?: number | null;
+        max_words?: number | null;
+      } | null;
+    }>(db.collection("questions"), orderedQuestionIds),
+    getDifficultyTimingsConfig(),
+  ]);
 
   const chunks = chunkArray(orderedQuestionIds, 30);
 
@@ -90,6 +99,11 @@ export async function fetchSanitizedQuestionsByIds(
     if (!q) continue;
 
     const opts = (optionsByQ.get(id) ?? []).sort((a, b) => a.display_order - b.display_order);
+    const resolvedTiming = resolveQuestionTiming({
+      difficulty: (q.difficulty as QuestionDifficulty) ?? "medium",
+      timeOverrideSeconds: q.time_override_seconds ?? null,
+      timingsConfig,
+    });
 
     const dto = sanitizedQuestionOutputSchema.parse({
       id: q.id,
@@ -102,6 +116,8 @@ export async function fetchSanitizedQuestionsByIds(
       images: imagesByQ.get(id) ?? [],
       requires_unit: unitRequiredByQ.get(id) ?? false,
       max_length: maxLengthByQ.get(id) ?? null,
+      allocated_seconds: resolvedTiming.effectiveDurationSeconds,
+      timing_source: resolvedTiming.timingSource,
       essay_constraints:
         q.question_type === "essay"
           ? {
@@ -160,6 +176,10 @@ function stageStructuredQuestionInBatch(
     question_type: input.questionType,
     prompt_markdown: input.promptMarkdown,
     difficulty: input.difficulty,
+    time_override_seconds:
+      typeof input.timeOverrideSeconds === "number" && input.timeOverrideSeconds > 0
+        ? input.timeOverrideSeconds
+        : null,
     marks: input.marks ?? 1,
     display_order: input.displayOrder,
     status: input.status,
@@ -212,24 +232,9 @@ function stageStructuredQuestionInBatch(
       }
     }
   } else if (input.questionType === "short_answer" && input.shortAnswers) {
-    const allTexts = [input.shortAnswers.expected, ...(input.shortAnswers.alternatives ?? [])];
-    for (const txt of allTexts) {
-      const ansRef = db.collection("accepted_answers").doc();
-      batch.set(ansRef, {
-        question_id: qRef.id,
-        correct_option_id: null,
-        answer_text: txt,
-        case_sensitive: input.shortAnswers.caseSensitive ?? false,
-        trim_whitespace: input.shortAnswers.trimWhitespace ?? true,
-        collapse_whitespace: input.shortAnswers.collapseWhitespace ?? true,
-        max_length: input.shortAnswers.maxLength ?? null,
-        numeric_value: null,
-        numeric_tolerance: 0,
-        tolerance_type: "absolute",
-        expected_unit: null,
-        unit_required: false,
-        created_at: now,
-      });
+    const rows = buildShortAnswerFirestoreRows(qRef.id, input.shortAnswers, now);
+    for (const row of rows) {
+      batch.set(db.collection("accepted_answers").doc(), row);
     }
   } else if (input.questionType === "numerical" && input.numericalAnswer) {
     const ansRef = db.collection("accepted_answers").doc();

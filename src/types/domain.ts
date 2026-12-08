@@ -1,6 +1,6 @@
 export type UserRole = "student" | "admin";
 export type QuestionType = "mcq" | "short_answer" | "numerical" | "essay";
-export type QuestionDifficulty = "easy" | "medium" | "hard";
+export type QuestionDifficulty = "easy" | "medium" | "hard" | "very_hard";
 export type QuestionStatus = "draft" | "needs_review" | "published" | "archived";
 export type ToleranceType = "absolute" | "percentage";
 export type AttemptStatus = "in_progress" | "completed" | "abandoned";
@@ -48,6 +48,8 @@ export interface SanitizedQuestionDTO {
   images: QuestionImageDTO[];
   requires_unit?: boolean;
   max_length?: number | null;
+  allocated_seconds?: number;
+  timing_source?: "default_difficulty" | "admin_difficulty" | "time_override";
   essay_constraints?: {
     min_words: number | null;
     max_words: number | null;

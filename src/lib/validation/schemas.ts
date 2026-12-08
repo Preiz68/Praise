@@ -73,7 +73,8 @@ export const questionInputSchema = z.object({
   questionSetId: uuidSchema,
   questionType: z.enum(["mcq", "short_answer", "numerical", "essay"]),
   promptMarkdown: z.string().trim().min(3).max(10000),
-  difficulty: z.enum(["easy", "medium", "hard"]).default("medium"),
+  difficulty: z.enum(["easy", "medium", "hard", "very_hard"]).default("medium"),
+  timeOverrideSeconds: z.number().int().min(5).max(3600).optional().nullable(),
   marks: z.number().min(0.5).max(1000).default(1),
   displayOrder: z.number().int().positive().default(1),
   status: z.enum(["draft", "needs_review", "published", "archived"]).default("draft"),
@@ -81,13 +82,35 @@ export const questionInputSchema = z.object({
   options: z.array(mcqOptionInputSchema).optional(),
   shortAnswers: z
     .object({
-      expected: z.string().trim().min(1).max(500),
+      expected: z.string().trim().min(1).max(500).optional(),
       alternatives: z.array(z.string().trim().min(1).max(500)).default([]),
+      acceptedAnswers: z
+        .array(
+          z.object({
+            expression: z.string().trim().min(1).max(500),
+            format: z.enum(["plain", "latex"]).default("plain"),
+            equivalenceMode: z.enum(["exact", "numeric", "symbolic"]).default("exact"),
+            tolerance: z.number().min(0).max(1e9).default(0),
+            toleranceType: z.enum(["absolute", "percentage"]).default("absolute"),
+          })
+        )
+        .max(100)
+        .optional(),
+      allowEquivalentForms: z.boolean().default(false),
+      allowEquivalentNotation: z.boolean().default(true),
       caseSensitive: z.boolean().default(false),
       trimWhitespace: z.boolean().default(true),
       collapseWhitespace: z.boolean().default(true),
       maxLength: z.number().int().positive().max(2000).optional().nullable(),
+      requiredUnit: z.string().trim().max(40).optional().nullable(),
+      allowMissingUnit: z.boolean().default(false),
     })
+    .refine(
+      (val) =>
+        Boolean(val.expected?.trim()) ||
+        Boolean(val.acceptedAnswers && val.acceptedAnswers.length > 0),
+      "At least one accepted answer is required."
+    )
     .optional(),
   numericalAnswer: z
     .object({
@@ -186,7 +209,7 @@ export const sanitizedQuestionOutputSchema = z.object({
   id: uuidSchema,
   question_type: z.enum(["mcq", "short_answer", "numerical", "essay"]),
   prompt_markdown: z.string(),
-  difficulty: z.enum(["easy", "medium", "hard"]),
+  difficulty: z.enum(["easy", "medium", "hard", "very_hard"]),
   display_order: z.number().int(),
   marks: z.number().optional(),
   options: z.array(
@@ -214,6 +237,8 @@ export const sanitizedQuestionOutputSchema = z.object({
   ),
   requires_unit: z.boolean().optional(),
   max_length: z.number().nullable().optional(),
+  allocated_seconds: z.number().int().positive().optional(),
+  timing_source: z.enum(["default_difficulty", "admin_difficulty", "time_override"]).optional(),
   essay_constraints: z
     .object({
       min_words: z.number().nullable(),

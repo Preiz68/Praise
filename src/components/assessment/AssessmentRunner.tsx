@@ -39,6 +39,9 @@ interface InitialSession {
   resumed: boolean;
   status: string;
   attemptNumber: number;
+  totalAllocatedSeconds?: number;
+  deadlineAt?: string | null;
+  serverNow?: string;
   totalQuestions: number;
   answeredCount: number;
   correctCount: number;
@@ -79,7 +82,11 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [lastFeedback, setLastFeedback] = useState<AnswerVerificationResult | null>(null);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [remainingSeconds, setRemainingSeconds] = useState<number | null>(null);
+  const [questionElapsedSeconds, setQuestionElapsedSeconds] = useState(0);
   const [outcomeByQuestionId, setOutcomeByQuestionId] = useState<Record<string, boolean>>({});
+  const clockOffsetRef = useRef<number>(0);
+  const expireTriggeredRef = useRef<boolean>(false);
   const questionStartRef = useRef<number>(0);
   const idempotencyKeyRef = useRef<string>("");
 
@@ -87,6 +94,21 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
     (data: InitialSession) => {
       setSession(data);
       setElapsedSeconds(data.activeDurationSeconds ?? 0);
+      setQuestionElapsedSeconds(0);
+      expireTriggeredRef.current = false;
+
+      if (data.serverNow) {
+        clockOffsetRef.current = Date.parse(data.serverNow) - Date.now();
+      }
+      if (data.deadlineAt) {
+        const rem = Math.max(
+          0,
+          Math.ceil((Date.parse(data.deadlineAt) - (Date.now() + clockOffsetRef.current)) / 1000)
+        );
+        setRemainingSeconds(rem);
+      } else {
+        setRemainingSeconds(null);
+      }
 
       const outcomes: Record<string, boolean> = {};
       for (const r of data.responses ?? []) {
@@ -159,6 +181,38 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
     const t = window.setInterval(() => {
       if (document.visibilityState === "visible") {
         setElapsedSeconds((prev) => prev + 1);
+        setQuestionElapsedSeconds((prev) => prev + 1);
+      }
+      if (session.deadlineAt) {
+        const rem = Math.max(
+          0,
+          Math.ceil(
+            (Date.parse(session.deadlineAt) - (Date.now() + clockOffsetRef.current)) / 1000
+          )
+        );
+        setRemainingSeconds(rem);
+        if (rem <= 0 && !expireTriggeredRef.current) {
+          expireTriggeredRef.current = true;
+          apiFetch<AnswerVerificationResult>(`/api/assessments/${session.attemptId}/expire`, {
+            method: "POST",
+          })
+            .then((res) => {
+              setSession((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      status: "completed",
+                      answeredCount: res.answeredCount,
+                      correctCount: res.correctCount,
+                      incorrectCount: res.incorrectCount,
+                      scorePercentage: res.scorePercentage,
+                    }
+                  : null
+              );
+              setLastFeedback(res);
+            })
+            .catch(() => {});
+        }
       }
     }, 1000);
     return () => window.clearInterval(t);
@@ -173,6 +227,7 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
     resetAnswerInputs();
     setSubmitError(null);
     setLastFeedback(null);
+    setQuestionElapsedSeconds(0);
     questionStartRef.current = Date.now();
     idempotencyKeyRef.current = crypto.randomUUID();
   }, [resetAnswerInputs]);
@@ -484,9 +539,25 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
             <Target className="h-3.5 w-3.5 text-primary" />
             <span>≥ {threshold}%</span>
           </div>
-          <div className="inline-flex items-center gap-1.5 rounded-lg border border-border/80 bg-secondary/60 px-2.5 py-1.5 text-xs font-medium text-muted-foreground">
+          <div
+            className={cn(
+              "inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium",
+              remainingSeconds !== null && remainingSeconds <= 30
+                ? "border-red-300 bg-red-50 text-red-700"
+                : "border-border/80 bg-secondary/60 text-muted-foreground"
+            )}
+            title={
+              remainingSeconds !== null
+                ? "Server-authoritative countdown remaining"
+                : "Elapsed active study time"
+            }
+          >
             <Clock className="h-3.5 w-3.5" />
-            <span className="tabular-nums">{formatDuration(elapsedSeconds)}</span>
+            <span className="tabular-nums">
+              {remainingSeconds !== null
+                ? `${formatDuration(remainingSeconds)} left`
+                : formatDuration(elapsedSeconds)}
+            </span>
           </div>
           <div
             className={cn(
@@ -509,6 +580,18 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
           <span className="tabular-nums">
             Question <strong className="text-foreground">{currentIndex + 1}</strong> of{" "}
             {session.totalQuestions}
+            {currentQuestion?.allocated_seconds ? (
+              <span
+                className={cn(
+                  "ml-2 inline-flex items-center rounded-md px-1.5 py-0.5 text-[11px]",
+                  questionElapsedSeconds > currentQuestion.allocated_seconds
+                    ? "bg-amber-100 text-amber-800"
+                    : "bg-secondary text-muted-foreground"
+                )}
+              >
+                Target {currentQuestion.allocated_seconds}s · {questionElapsedSeconds}s
+              </span>
+            ) : null}
           </span>
           <span className="tabular-nums">
             <span className="text-emerald-700">{session.correctCount} correct</span>

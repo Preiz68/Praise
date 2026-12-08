@@ -63,7 +63,7 @@ export const adminUpdateArenaConfigSchema = z.object({
       allowedQuestionCounts: z.array(z.number().int().min(1).max(30)).min(1).max(6),
       defaultDurationSeconds: z.number().int().min(60).max(1800),
       allowedDurationsSeconds: z.array(z.number().int().min(60).max(1800)).min(1).max(6),
-      difficultyFilter: z.enum(["all", "easy", "medium", "hard"]),
+      difficultyFilter: z.enum(["all", "easy", "medium", "hard", "very_hard"]),
       allowAnswerModification: z.boolean(),
       initialRating: z.number().int().min(800).max(2000),
       provisionalBattlesCount: z.number().int().min(1).max(20),

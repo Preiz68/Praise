@@ -2,7 +2,11 @@ import crypto from "node:crypto";
 import { getAdminDb } from "@/lib/firebase/admin";
 import { Errors } from "@/lib/http/errors";
 import { logAdminAudit } from "@/modules/auth/server";
-import { verifySubmittedAnswer, type AcceptedAnswerRecord } from "@/modules/answer-verification";
+import {
+  mapAcceptedAnswerDoc,
+  verifySubmittedAnswer,
+  type AcceptedAnswerRecord,
+} from "@/modules/answer-verification";
 import { fetchSanitizedQuestionsByIds } from "@/modules/question-bank/service";
 import { getArenaConfig } from "@/modules/arena/config";
 import {
@@ -1506,22 +1510,9 @@ export async function submitBattleAnswer(params: {
     .where("question_id", "==", params.questionId)
     .get();
 
-  const acceptedRows: AcceptedAnswerRecord[] = ansSnap.docs.map((d) => {
-    const data = d.data();
-    return {
-      id: d.id,
-      correct_option_id: (data.correct_option_id as string | null) ?? null,
-      answer_text: (data.answer_text as string | null) ?? null,
-      case_sensitive: Boolean(data.case_sensitive),
-      trim_whitespace: data.trim_whitespace !== false,
-      collapse_whitespace: data.collapse_whitespace !== false,
-      numeric_value: (data.numeric_value as number | string | null) ?? null,
-      numeric_tolerance: (data.numeric_tolerance as number | string | null) ?? 0,
-      tolerance_type: (data.tolerance_type as "absolute" | "percentage") ?? "absolute",
-      expected_unit: (data.expected_unit as string | null) ?? null,
-      unit_required: Boolean(data.unit_required),
-    };
-  });
+  const acceptedRows: AcceptedAnswerRecord[] = ansSnap.docs.map((d) =>
+    mapAcceptedAnswerDoc(d.id, d.data())
+  );
 
   const isCorrect = verifySubmittedAnswer(params.answer, acceptedRows);
   const serializedAnswer = JSON.stringify(params.answer);
