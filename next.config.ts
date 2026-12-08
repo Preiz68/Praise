@@ -7,7 +7,6 @@ const nextConfig: NextConfig = {
     root: path.resolve(__dirname),
   },
   serverExternalPackages: [
-    "firebase-admin",
     "@google-cloud/firestore",
     "google-auth-library",
     "@grpc/grpc-js",
