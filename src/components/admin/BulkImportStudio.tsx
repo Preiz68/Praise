@@ -1139,6 +1139,23 @@ export function BulkImportStudio() {
                     size="sm"
                     variant="outline"
                     onClick={() => {
+                      if (previewIds.size === filteredDrafts.length && filteredDrafts.length > 0) {
+                        setPreviewIds(new Set());
+                      } else {
+                        setPreviewIds(new Set(filteredDrafts.map((d) => d.clientId)));
+                      }
+                    }}
+                  >
+                    <Eye className="h-3.5 w-3.5" />
+                    {previewIds.size === filteredDrafts.length && filteredDrafts.length > 0
+                      ? "Hide All Previews"
+                      : "Preview All Math"}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
                       if (selectedIds.size === filteredDrafts.length) {
                         setSelectedIds(new Set());
                       } else {
@@ -1677,6 +1694,11 @@ export function BulkImportStudio() {
                   <span className="ml-2 text-rose-600 font-medium">
                     ({liveSummary.invalidCount} unresolved — will stay in review queue)
                   </span>
+                )}
+                {!questionSetId && (
+                  <p className="mt-1 text-xs font-medium text-amber-700">
+                    Select a Subject, Topic, and Question Set in Step 1 above to enable saving or publishing.
+                  </p>
                 )}
               </div>
               <div className="flex flex-wrap gap-2">
