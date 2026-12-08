@@ -1,16 +1,6 @@
-import {
-  cert,
-  getApp,
-  getApps,
-  initializeApp,
-  type App,
-} from "firebase-admin/app";
-import { getAuth, type Auth } from "firebase-admin/auth";
-import {
-  getFirestore,
-  initializeFirestore,
-  type Firestore,
-} from "firebase-admin/firestore";
+import type { App } from "firebase-admin/app";
+import type { Auth } from "firebase-admin/auth";
+import type { Firestore } from "firebase-admin/firestore";
 import { Errors } from "@/lib/http/errors";
 
 let cachedAdminApp: App | null = null;
@@ -81,8 +71,19 @@ function getAdminApp(): App {
 
   if (cachedAdminApp) return cachedAdminApp;
 
-  if (getApps().length > 0) {
-    cachedAdminApp = getApp();
+  // Lazy-require firebase-admin/app so public routes (/login, /register, /)
+  // never evaluate Firebase Admin at module load time on Vercel.
+  let adminAppModule: typeof import("firebase-admin/app");
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    adminAppModule = require("firebase-admin/app") as typeof import("firebase-admin/app");
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    throw Errors.internal(`Failed to load firebase-admin/app (${detail}).`);
+  }
+
+  if (adminAppModule.getApps().length > 0) {
+    cachedAdminApp = adminAppModule.getApp();
     return cachedAdminApp;
   }
 
@@ -110,8 +111,8 @@ function getAdminApp(): App {
   }
 
   try {
-    cachedAdminApp = initializeApp({
-      credential: cert({
+    cachedAdminApp = adminAppModule.initializeApp({
+      credential: adminAppModule.cert({
         projectId: projectId!,
         clientEmail: clientEmail!,
         privateKey: privateKey!,
@@ -128,17 +129,33 @@ function getAdminApp(): App {
 }
 
 export function getAdminAuth(): Auth {
-  return getAuth(getAdminApp());
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { getAuth } = require("firebase-admin/auth") as typeof import("firebase-admin/auth");
+    return getAuth(getAdminApp());
+  } catch (err) {
+    if (err && typeof err === "object" && "statusCode" in err) throw err;
+    const detail = err instanceof Error ? err.message : String(err);
+    throw Errors.internal(`Failed to load firebase-admin/auth (${detail}).`);
+  }
 }
 
 export function getAdminDb(): Firestore {
   if (cachedAdminDb) return cachedAdminDb;
   const app = getAdminApp();
+  let firestoreModule: typeof import("firebase-admin/firestore");
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    firestoreModule = require("firebase-admin/firestore") as typeof import("firebase-admin/firestore");
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    throw Errors.internal(`Failed to load firebase-admin/firestore (${detail}).`);
+  }
   const preferRest = process.env.FIRESTORE_PREFER_REST !== "false";
   try {
-    cachedAdminDb = initializeFirestore(app, { preferRest });
+    cachedAdminDb = firestoreModule.initializeFirestore(app, { preferRest });
   } catch {
-    cachedAdminDb = getFirestore(app);
+    cachedAdminDb = firestoreModule.getFirestore(app);
   }
   return cachedAdminDb;
 }

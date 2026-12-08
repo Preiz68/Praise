@@ -13,11 +13,12 @@ export const POST = createPublicRoute(
   async ({ body, requestId }) => {
     const { fullName, email, password } = body;
     const normalizedEmail = email.toLowerCase();
-    const adminAuth = getAdminAuth();
-    const db = getAdminDb();
 
     let createdUid: string | null = null;
+    let adminAuth: ReturnType<typeof getAdminAuth> | null = null;
     try {
+      adminAuth = getAdminAuth();
+      const db = getAdminDb();
       const userRecord = await adminAuth.createUser({
         email: normalizedEmail,
         password,
@@ -59,7 +60,7 @@ export const POST = createPublicRoute(
       );
     } catch (err) {
       // Compensating cleanup if Firestore write failed after Auth user creation
-      if (createdUid) {
+      if (createdUid && adminAuth) {
         await adminAuth.deleteUser(createdUid).catch(() => {});
       }
 

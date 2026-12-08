@@ -6,16 +6,11 @@ const nextConfig: NextConfig = {
   turbopack: {
     root: path.resolve(__dirname),
   },
-  outputFileTracingIncludes: {
-    "/api/**/*": ["./node_modules/firebase-admin/**/*"],
-    "/**/*": ["./node_modules/firebase-admin/**/*"],
-  },
   serverExternalPackages: [
     "firebase-admin",
     "@google-cloud/firestore",
     "google-auth-library",
     "@grpc/grpc-js",
-    "@grpc/proto-loader",
   ],
   images: {
     unoptimized: true,
