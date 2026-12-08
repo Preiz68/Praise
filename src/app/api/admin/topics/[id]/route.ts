@@ -20,7 +20,15 @@ export const PATCH = createProtectedRoute<typeof updateTopicSchema, { id: string
     if (body.title !== undefined) updates.title = body.title;
     if (body.description !== undefined) updates.description = body.description;
     if (body.displayOrder !== undefined) updates.display_order = body.displayOrder;
-    if (body.isPublished !== undefined) updates.is_published = body.isPublished;
+    if (body.isArchived !== undefined) {
+      updates.is_archived = body.isArchived;
+      if (body.isArchived) {
+        updates.is_published = false;
+      }
+    }
+    if (body.isPublished !== undefined && body.isArchived !== true) {
+      updates.is_published = body.isPublished;
+    }
     if (body.masteryThreshold !== undefined) updates.mastery_threshold = body.masteryThreshold;
     if (body.shuffleQuestions !== undefined) {
       updates.assessment_config = {

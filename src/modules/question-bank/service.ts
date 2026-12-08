@@ -8,7 +8,7 @@ import { Errors } from "@/lib/http/errors";
 import type { SanitizedQuestionDTO } from "@/types/domain";
 import type { z } from "zod";
 
-export type QuestionInput = z.infer<typeof questionInputSchema>;
+export type QuestionInput = z.input<typeof questionInputSchema>;
 
 /**
  * Fetches questions for a student session from Firestore and strips all answer keys
@@ -25,6 +25,11 @@ export async function fetchSanitizedQuestionsByIds(
     prompt_markdown: string;
     difficulty: string;
     display_order: number;
+    marks?: number;
+    essay_config?: {
+      min_words?: number | null;
+      max_words?: number | null;
+    } | null;
   }>(db.collection("questions"), orderedQuestionIds);
 
   const chunks = chunkArray(orderedQuestionIds, 30);
@@ -32,6 +37,7 @@ export async function fetchSanitizedQuestionsByIds(
   const optionsByQ = new Map<string, SanitizedQuestionDTO["options"]>();
   const imagesByQ = new Map<string, SanitizedQuestionDTO["images"]>();
   const unitRequiredByQ = new Map<string, boolean>();
+  const maxLengthByQ = new Map<string, number | null>();
 
   for (const chunk of chunks) {
     const [optSnaps, imgSnaps, ansSnaps] = await Promise.all([
@@ -72,6 +78,9 @@ export async function fetchSanitizedQuestionsByIds(
       if (d.unit_required) {
         unitRequiredByQ.set(d.question_id as string, true);
       }
+      if (typeof d.max_length === "number" && d.max_length > 0) {
+        maxLengthByQ.set(d.question_id as string, d.max_length);
+      }
     }
   }
 
@@ -88,9 +97,18 @@ export async function fetchSanitizedQuestionsByIds(
       prompt_markdown: q.prompt_markdown,
       difficulty: q.difficulty,
       display_order: Number(q.display_order ?? 1),
+      marks: typeof q.marks === "number" ? q.marks : 1,
       options: opts,
       images: imagesByQ.get(id) ?? [],
       requires_unit: unitRequiredByQ.get(id) ?? false,
+      max_length: maxLengthByQ.get(id) ?? null,
+      essay_constraints:
+        q.question_type === "essay"
+          ? {
+              min_words: q.essay_config?.min_words ?? null,
+              max_words: q.essay_config?.max_words ?? null,
+            }
+          : undefined,
     });
     ordered.push(dto);
   }
@@ -98,11 +116,13 @@ export async function fetchSanitizedQuestionsByIds(
   return ordered;
 }
 
-/**
- * Creates a structured question along with options, answer keys, and attached images
- * atomically in a Firestore WriteBatch.
- */
-export async function createStructuredQuestion(input: QuestionInput) {
+export interface QuestionCreateExtras {
+  subjectId?: string | null;
+  topicId?: string | null;
+  importBatchId?: string | null;
+}
+
+function validateQuestionInput(input: QuestionInput) {
   if (input.questionType === "mcq") {
     const opts = input.options ?? [];
     if (opts.length < 2) {
@@ -116,21 +136,45 @@ export async function createStructuredQuestion(input: QuestionInput) {
     throw Errors.validation("Short-answer questions require an expected answer.");
   } else if (input.questionType === "numerical" && !input.numericalAnswer) {
     throw Errors.validation("Numerical questions require a numerical answer configuration.");
+  } else if (input.questionType === "essay") {
+    // Essay questions default to manual grading and require at least marks > 0
+    if (typeof input.marks === "number" && input.marks <= 0) {
+      throw Errors.validation("Essay questions require positive maximum marks.");
+    }
   }
+}
 
-  const db = getAdminDb();
-  const now = new Date().toISOString();
-  const batch = db.batch();
-
+function stageStructuredQuestionInBatch(
+  db: ReturnType<typeof getAdminDb>,
+  batch: FirebaseFirestore.WriteBatch,
+  input: QuestionInput,
+  now: string,
+  extras?: QuestionCreateExtras
+) {
   const qRef = db.collection("questions").doc();
   const questionDoc = {
     question_set_id: input.questionSetId,
+    subject_id: extras?.subjectId ?? null,
+    topic_id: extras?.topicId ?? null,
+    import_batch_id: extras?.importBatchId ?? null,
     question_type: input.questionType,
     prompt_markdown: input.promptMarkdown,
     difficulty: input.difficulty,
+    marks: input.marks ?? 1,
     display_order: input.displayOrder,
     status: input.status,
     explanation_private: input.explanationPrivate ?? null,
+    essay_config:
+      input.questionType === "essay"
+        ? {
+            expected_answer: input.essayConfig?.expectedAnswer ?? null,
+            marking_guide: input.essayConfig?.markingGuide ?? null,
+            rubric: input.essayConfig?.rubric ?? null,
+            min_words: input.essayConfig?.minWords ?? null,
+            max_words: input.essayConfig?.maxWords ?? null,
+            requires_manual_grading: input.essayConfig?.requiresManualGrading ?? true,
+          }
+        : null,
     metadata: {},
     created_at: now,
     updated_at: now,
@@ -168,16 +212,17 @@ export async function createStructuredQuestion(input: QuestionInput) {
       }
     }
   } else if (input.questionType === "short_answer" && input.shortAnswers) {
-    const allTexts = [input.shortAnswers.expected, ...input.shortAnswers.alternatives];
+    const allTexts = [input.shortAnswers.expected, ...(input.shortAnswers.alternatives ?? [])];
     for (const txt of allTexts) {
       const ansRef = db.collection("accepted_answers").doc();
       batch.set(ansRef, {
         question_id: qRef.id,
         correct_option_id: null,
         answer_text: txt,
-        case_sensitive: input.shortAnswers.caseSensitive,
-        trim_whitespace: input.shortAnswers.trimWhitespace,
-        collapse_whitespace: input.shortAnswers.collapseWhitespace,
+        case_sensitive: input.shortAnswers.caseSensitive ?? false,
+        trim_whitespace: input.shortAnswers.trimWhitespace ?? true,
+        collapse_whitespace: input.shortAnswers.collapseWhitespace ?? true,
+        max_length: input.shortAnswers.maxLength ?? null,
         numeric_value: null,
         numeric_tolerance: 0,
         tolerance_type: "absolute",
@@ -212,6 +257,179 @@ export async function createStructuredQuestion(input: QuestionInput) {
     }
   }
 
-  await batch.commit();
   return { id: qRef.id, ...questionDoc };
+}
+
+/**
+ * Creates a structured question along with options, answer keys, and attached images
+ * atomically in a Firestore WriteBatch.
+ */
+export async function createStructuredQuestion(
+  input: QuestionInput,
+  extras?: QuestionCreateExtras
+) {
+  validateQuestionInput(input);
+
+  const db = getAdminDb();
+  const now = new Date().toISOString();
+  const batch = db.batch();
+
+  let resolvedSubjectId = extras?.subjectId ?? null;
+  let resolvedTopicId = extras?.topicId ?? null;
+  if (!resolvedTopicId || !resolvedSubjectId) {
+    const setSnap = await db.collection("question_sets").doc(input.questionSetId).get();
+    if (setSnap.exists) {
+      resolvedTopicId = resolvedTopicId ?? (setSnap.data()?.topic_id as string | null) ?? null;
+      if (resolvedTopicId && !resolvedSubjectId) {
+        const topicSnap = await db.collection("topics").doc(resolvedTopicId).get();
+        if (topicSnap.exists) {
+          resolvedSubjectId = (topicSnap.data()?.subject_id as string | null) ?? null;
+        }
+      }
+    }
+  }
+
+  const created = stageStructuredQuestionInBatch(db, batch, input, now, {
+    subjectId: resolvedSubjectId,
+    topicId: resolvedTopicId,
+    importBatchId: extras?.importBatchId ?? null,
+  });
+
+  await batch.commit();
+  return created;
+}
+
+export interface BulkImportResult {
+  batchId: string;
+  duplicateSubmission: boolean;
+  totalParsed: number;
+  importedCount: number;
+  failedCount: number;
+  createdIds: string[];
+  errors: { index: number; error: string }[];
+}
+
+/**
+ * Bulk-imports up to 250 questions with server-side validation, idempotency protection,
+ * chunked atomic Firestore WriteBatches (<= 400 writes per batch), and import_batches audit record.
+ */
+export async function bulkImportStructuredQuestions(params: {
+  adminId: string;
+  questionSetId: string;
+  questions: Omit<QuestionInput, "questionSetId">[];
+  idempotencyKey?: string;
+  sourceType?: "paste" | "file" | "csv" | "manual";
+}): Promise<BulkImportResult> {
+  const db = getAdminDb();
+
+  // Prevent accidental duplicate submission via idempotency key
+  if (params.idempotencyKey) {
+    const existingBatchSnap = await db
+      .collection("import_batches")
+      .where("idempotency_key", "==", params.idempotencyKey)
+      .where("admin_id", "==", params.adminId)
+      .limit(1)
+      .get();
+
+    if (!existingBatchSnap.empty) {
+      const doc = existingBatchSnap.docs[0]!;
+      const data = doc.data();
+      return {
+        batchId: doc.id,
+        duplicateSubmission: true,
+        totalParsed: Number(data.total_parsed ?? 0),
+        importedCount: Number(data.imported_count ?? 0),
+        failedCount: Number(data.failed_count ?? 0),
+        createdIds: (data.question_ids as string[]) ?? [],
+        errors: (data.errors as { index: number; error: string }[]) ?? [],
+      };
+    }
+  }
+
+  const setSnap = await db.collection("question_sets").doc(params.questionSetId).get();
+  if (!setSnap.exists) {
+    throw Errors.notFound("Target question set not found");
+  }
+
+  const topicId = (setSnap.data()?.topic_id as string | null) ?? null;
+  let subjectId: string | null = null;
+  if (topicId) {
+    const topicSnap = await db.collection("topics").doc(topicId).get();
+    if (topicSnap.exists) {
+      subjectId = (topicSnap.data()?.subject_id as string | null) ?? null;
+    }
+  }
+
+  const batchDocRef = db.collection("import_batches").doc();
+  const now = new Date().toISOString();
+
+  const validItems: QuestionInput[] = [];
+  const errors: { index: number; error: string }[] = [];
+
+  for (let i = 0; i < params.questions.length; i++) {
+    const item: QuestionInput = {
+      ...params.questions[i]!,
+      questionSetId: params.questionSetId,
+      displayOrder: params.questions[i]!.displayOrder ?? i + 1,
+    };
+    try {
+      validateQuestionInput(item);
+      validItems.push(item);
+    } catch (err) {
+      errors.push({
+        index: i,
+        error: err instanceof Error ? err.message : "Validation failed",
+      });
+    }
+  }
+
+  // Firestore WriteBatch limit is 500 operations; each question uses ~1-8 ops, so chunk at 40 questions per batch.
+  const createdIds: string[] = [];
+  const questionChunks = chunkArray(validItems, 40);
+
+  for (const chunk of questionChunks) {
+    const writeBatch = db.batch();
+    for (const item of chunk) {
+      const staged = stageStructuredQuestionInBatch(db, writeBatch, item, now, {
+        subjectId,
+        topicId,
+        importBatchId: batchDocRef.id,
+      });
+      createdIds.push(staged.id);
+    }
+    await writeBatch.commit();
+  }
+
+  const batchStatus =
+    errors.length === 0
+      ? "completed"
+      : createdIds.length === 0
+        ? "failed"
+        : "partial";
+
+  await batchDocRef.set({
+    admin_id: params.adminId,
+    subject_id: subjectId,
+    topic_id: topicId,
+    question_set_id: params.questionSetId,
+    status: batchStatus,
+    source_type: params.sourceType ?? "paste",
+    total_parsed: params.questions.length,
+    imported_count: createdIds.length,
+    failed_count: errors.length,
+    errors,
+    question_ids: createdIds,
+    idempotency_key: params.idempotencyKey ?? null,
+    created_at: now,
+  });
+
+  return {
+    batchId: batchDocRef.id,
+    duplicateSubmission: false,
+    totalParsed: params.questions.length,
+    importedCount: createdIds.length,
+    failedCount: errors.length,
+    createdIds,
+    errors,
+  };
 }

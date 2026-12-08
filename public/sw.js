@@ -1,4 +1,4 @@
-const SHELL_CACHE = "masterygate-shell-v1";
+const SHELL_CACHE = "praevail-shell-v1";
 const PRECACHE_URLS = ["/offline", "/icons/icon-192.png", "/icons/icon-512.png", "/icons/icon.svg"];
 
 self.addEventListener("install", (event) => {
@@ -42,8 +42,27 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Immutable static assets & icons: cache-first for fast mobile performance
-  if (url.pathname.startsWith("/_next/static/") || url.pathname.startsWith("/icons/")) {
+  // Brand/PWA icons: stale-while-revalidate so updates appear immediately without blocking offline load
+  if (url.pathname.startsWith("/icons/")) {
+    event.respondWith(
+      caches.match(request).then((cached) => {
+        const networkFetch = fetch(request)
+          .then((response) => {
+            if (response.ok) {
+              const copy = response.clone();
+              caches.open(SHELL_CACHE).then((cache) => cache.put(request, copy));
+            }
+            return response;
+          })
+          .catch(() => cached);
+        return cached || networkFetch;
+      })
+    );
+    return;
+  }
+
+  // Content-hashed Next.js static chunks: cache-first for fast mobile performance
+  if (url.pathname.startsWith("/_next/static/")) {
     event.respondWith(
       caches.match(request).then(
         (cached) =>

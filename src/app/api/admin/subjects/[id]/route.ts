@@ -20,9 +20,19 @@ export const PATCH = createProtectedRoute<typeof updateSubjectSchema, { id: stri
     const updates: Record<string, unknown> = { updated_at: new Date().toISOString() };
     if (body.title !== undefined) updates.title = body.title;
     if (body.slug !== undefined) updates.slug = slugify(body.slug);
+    if (body.subjectCode !== undefined) updates.subject_code = body.subjectCode;
+    if (body.icon !== undefined) updates.icon = body.icon;
     if (body.description !== undefined) updates.description = body.description;
     if (body.displayOrder !== undefined) updates.display_order = body.displayOrder;
-    if (body.isPublished !== undefined) updates.is_published = body.isPublished;
+    if (body.isArchived !== undefined) {
+      updates.is_archived = body.isArchived;
+      if (body.isArchived) {
+        updates.is_published = false;
+      }
+    }
+    if (body.isPublished !== undefined && body.isArchived !== true) {
+      updates.is_published = body.isPublished;
+    }
 
     const ref = getAdminDb().collection("subjects").doc(params.id);
     const snap = await ref.get();

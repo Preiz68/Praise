@@ -52,7 +52,8 @@ export async function POST(request: NextRequest) {
     title: parsed.data.title,
     description: parsed.data.description,
     display_order: parsed.data.displayOrder,
-    is_published: parsed.data.isPublished,
+    is_published: parsed.data.isArchived ? false : parsed.data.isPublished,
+    is_archived: parsed.data.isArchived ?? false,
     mastery_threshold: parsed.data.masteryThreshold,
     assessment_config: {
       shuffle_questions: parsed.data.shuffleQuestions,

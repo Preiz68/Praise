@@ -31,9 +31,12 @@ export const updateProfileSchema = z.object({
 export const subjectInputSchema = z.object({
   title: z.string().trim().min(2).max(120),
   slug: z.string().trim().min(2).max(120).optional(),
+  subjectCode: z.string().trim().max(32).optional().default(""),
+  icon: z.string().trim().max(32).optional().nullable(),
   description: z.string().trim().max(1000).default(""),
   displayOrder: z.number().int().positive().default(1),
   isPublished: z.boolean().default(false),
+  isArchived: z.boolean().default(false),
 });
 
 export const topicInputSchema = z.object({
@@ -42,6 +45,7 @@ export const topicInputSchema = z.object({
   description: z.string().trim().max(2000).default(""),
   displayOrder: z.number().int().positive(),
   isPublished: z.boolean().default(false),
+  isArchived: z.boolean().default(false),
   masteryThreshold: z.number().min(0).max(100).default(90),
   shuffleQuestions: z.boolean().default(false),
 });
@@ -67,11 +71,12 @@ export const mcqOptionInputSchema = z.object({
 
 export const questionInputSchema = z.object({
   questionSetId: uuidSchema,
-  questionType: z.enum(["mcq", "short_answer", "numerical"]),
+  questionType: z.enum(["mcq", "short_answer", "numerical", "essay"]),
   promptMarkdown: z.string().trim().min(3).max(10000),
   difficulty: z.enum(["easy", "medium", "hard"]).default("medium"),
+  marks: z.number().min(0.5).max(1000).default(1),
   displayOrder: z.number().int().positive().default(1),
-  status: z.enum(["draft", "published", "archived"]).default("draft"),
+  status: z.enum(["draft", "needs_review", "published", "archived"]).default("draft"),
   explanationPrivate: z.string().max(5000).optional().nullable(),
   options: z.array(mcqOptionInputSchema).optional(),
   shortAnswers: z
@@ -81,6 +86,7 @@ export const questionInputSchema = z.object({
       caseSensitive: z.boolean().default(false),
       trimWhitespace: z.boolean().default(true),
       collapseWhitespace: z.boolean().default(true),
+      maxLength: z.number().int().positive().max(2000).optional().nullable(),
     })
     .optional(),
   numericalAnswer: z
@@ -92,12 +98,24 @@ export const questionInputSchema = z.object({
       unitRequired: z.boolean().default(false),
     })
     .optional(),
+  essayConfig: z
+    .object({
+      expectedAnswer: z.string().trim().max(10000).optional().nullable(),
+      markingGuide: z.string().trim().max(10000).optional().nullable(),
+      rubric: z.string().trim().max(5000).optional().nullable(),
+      minWords: z.number().int().min(0).max(5000).optional().nullable(),
+      maxWords: z.number().int().positive().max(20000).optional().nullable(),
+      requiresManualGrading: z.boolean().default(true),
+    })
+    .optional(),
   imageIds: z.array(uuidSchema).optional(),
 });
 
 export const bulkImportQuestionsSchema = z.object({
   questionSetId: uuidSchema,
-  questions: z.array(questionInputSchema.omit({ questionSetId: true })).min(1).max(200),
+  idempotencyKey: z.string().trim().min(8).max(128).optional(),
+  sourceType: z.enum(["paste", "file", "csv", "manual"]).default("paste"),
+  questions: z.array(questionInputSchema.omit({ questionSetId: true })).min(1).max(250),
 });
 
 export const startAssessmentSchema = z.object({
@@ -127,6 +145,10 @@ export const submitAnswerSchema = z.object({
           message: "Must be a valid finite number",
         }),
       unit: z.string().trim().max(40).optional(),
+    }),
+    z.object({
+      questionType: z.literal("essay"),
+      essayText: z.string().trim().min(1, "Please enter a response").max(20000),
     }),
   ]),
 });
@@ -162,10 +184,11 @@ export const adminToggleStudentSchema = z.object({
  */
 export const sanitizedQuestionOutputSchema = z.object({
   id: uuidSchema,
-  question_type: z.enum(["mcq", "short_answer", "numerical"]),
+  question_type: z.enum(["mcq", "short_answer", "numerical", "essay"]),
   prompt_markdown: z.string(),
   difficulty: z.enum(["easy", "medium", "hard"]),
   display_order: z.number().int(),
+  marks: z.number().optional(),
   options: z.array(
     z.object({
       id: uuidSchema,
@@ -190,4 +213,11 @@ export const sanitizedQuestionOutputSchema = z.object({
     })
   ),
   requires_unit: z.boolean().optional(),
+  max_length: z.number().nullable().optional(),
+  essay_constraints: z
+    .object({
+      min_words: z.number().nullable(),
+      max_words: z.number().nullable(),
+    })
+    .optional(),
 });

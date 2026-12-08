@@ -1,7 +1,7 @@
 export type UserRole = "student" | "admin";
-export type QuestionType = "mcq" | "short_answer" | "numerical";
+export type QuestionType = "mcq" | "short_answer" | "numerical" | "essay";
 export type QuestionDifficulty = "easy" | "medium" | "hard";
-export type QuestionStatus = "draft" | "published" | "archived";
+export type QuestionStatus = "draft" | "needs_review" | "published" | "archived";
 export type ToleranceType = "absolute" | "percentage";
 export type AttemptStatus = "in_progress" | "completed" | "abandoned";
 export type TopicState = "locked" | "available" | "in_progress" | "completed" | "mastered";
@@ -43,9 +43,15 @@ export interface SanitizedQuestionDTO {
   prompt_markdown: string;
   difficulty: QuestionDifficulty;
   display_order: number;
+  marks?: number;
   options: SanitizedOption[];
   images: QuestionImageDTO[];
   requires_unit?: boolean;
+  max_length?: number | null;
+  essay_constraints?: {
+    min_words: number | null;
+    max_words: number | null;
+  };
 }
 
 export interface SubmittedAnswerPayload {
@@ -54,6 +60,7 @@ export interface SubmittedAnswerPayload {
   textAnswer?: string;
   numericValue?: string;
   unit?: string;
+  essayText?: string;
 }
 
 export interface AnswerVerificationResult {
@@ -69,4 +76,22 @@ export interface AnswerVerificationResult {
   completed: boolean;
   unlockedNextTopicId: string | null;
   activeDurationSeconds: number;
+}
+
+export interface StudentTopicSummary {
+  id: string;
+  subjectId: string;
+  title: string;
+  description: string;
+  displayOrder: number;
+  masteryThreshold: number;
+  state: TopicState;
+  permanentlyUnlocked: boolean;
+  hasActiveQuestionSet: boolean;
+  latestScore: number | null;
+  latestQualified: boolean;
+  bestScore: number | null;
+  averageScore: number | null;
+  completedAttemptsCount: number;
+  totalTimeSeconds: number;
 }

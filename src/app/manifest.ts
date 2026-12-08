@@ -2,8 +2,8 @@ import type { MetadataRoute } from "next";
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: "MasteryGate — Student Accountability & Learning Platform",
-    short_name: "MasteryGate",
+    name: "Praevail — Student Accountability & Competitive Learning",
+    short_name: "Praevail",
     description:
       "Structured curriculum assessments with 90% latest-attempt mastery verification, permanent topic unlocking, analytics, and isolated practice.",
     start_url: "/dashboard",

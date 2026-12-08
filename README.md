@@ -1,4 +1,4 @@
-# MasteryGate — Student Accountability & Learning Platform
+# Praevail — Student Accountability & Competitive Learning Platform
 
 A production-oriented educational accountability platform built with Next.js App Router, TypeScript, Tailwind CSS 4, **Firebase (Firebase Authentication, Cloud Firestore, and Firestore Security Rules — 100% Spark Free-Tier compatible, no Firebase Storage required)**, Motion, KaTeX, Vitest, and Playwright.
 

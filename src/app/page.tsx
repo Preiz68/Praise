@@ -13,7 +13,7 @@ const GROWTH_STEPS = [
   {
     num: "01",
     eyebrow: "Verify",
-    title: "Clear the 90% Mastery Gate",
+    title: "Clear the 90% Mastery Threshold",
     body: "Complete server-graded assessments with KaTeX math, numerical tolerance checking, and visual prompts. Your latest completed attempt sets your qualification — keeping retakes honest.",
   },
   {
@@ -59,12 +59,12 @@ export default async function HomePage() {
           <Link href="/" className="flex items-center gap-2.5 group min-w-0">
             <img
               src="/icons/icon.svg"
-              alt="MasteryGate"
+              alt="Praevail"
               className="h-9 w-9 shrink-0 rounded-xl shadow-[0_2px_10px_rgb(12_110_92/0.25)] transition-transform group-hover:scale-[1.03]"
             />
             <div className="min-w-0">
               <span className="block truncate text-base font-bold tracking-[-0.025em] text-foreground">
-                MasteryGate
+                Praevail
               </span>
               <span className="hidden md:block text-[11px] font-medium text-muted-foreground">
                 Accountability · Mastery · Arena
@@ -104,7 +104,7 @@ export default async function HomePage() {
           <div className="space-y-6 lg:col-span-6">
             <div className="inline-flex flex-wrap items-center gap-2 rounded-full border border-primary/20 bg-accent px-3.5 py-1.5 text-xs font-semibold text-accent-foreground">
               <span className="h-2 w-2 rounded-full bg-spark" />
-              <span>90% Mastery Gates · Live Academic Arena</span>
+              <span>90% Mastery Threshold · Live Academic Arena</span>
             </div>
 
             <h1 className="text-[2.15rem] font-bold leading-[1.08] tracking-[-0.035em] text-foreground sm:text-5xl lg:text-[3.4rem]">
@@ -156,7 +156,7 @@ export default async function HomePage() {
               <div className="relative overflow-hidden rounded-2xl bg-[#f8f7f3]">
                 <img
                   src="/images/hero-mastery-crest.jpg"
-                  alt="MasteryGate ascending crystalline viridian archway illuminated by terracotta-gold mastery light"
+                  alt="Praevail ascending crystalline viridian archway illuminated by terracotta-gold mastery light"
                   className="aspect-[16/10] w-full object-cover"
                 />
                 <div className="absolute left-3 top-3 flex items-center gap-2 rounded-full border border-white/60 bg-card/90 px-3 py-1 text-xs font-semibold text-foreground shadow-xs backdrop-blur-md">
@@ -454,8 +454,8 @@ export default async function HomePage() {
       <footer className="border-t border-border/80 bg-card/70">
         <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-4 px-4 py-6 text-xs text-muted-foreground sm:flex-row sm:px-6">
           <div className="flex items-center gap-2.5">
-            <img src="/icons/icon.svg" alt="MasteryGate" className="h-5 w-5 rounded-md" />
-            <span className="font-semibold text-foreground">MasteryGate</span>
+            <img src="/icons/icon.svg" alt="Praevail" className="h-5 w-5 rounded-md" />
+            <span className="font-semibold text-foreground">Praevail</span>
             <span>· Student Accountability &amp; Competitive Learning</span>
           </div>
           <div className="flex items-center gap-5">

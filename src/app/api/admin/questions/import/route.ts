@@ -1,7 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { requireAdmin, logAdminAudit } from "@/modules/auth/server";
 import { bulkImportQuestionsSchema } from "@/lib/validation/schemas";
-import { createStructuredQuestion } from "@/modules/question-bank/service";
+import { bulkImportStructuredQuestions } from "@/modules/question-bank/service";
+import { DomainError } from "@/lib/http/errors";
 
 export async function POST(request: NextRequest) {
   const auth = await requireAdmin();
@@ -22,40 +23,37 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const createdIds: string[] = [];
-  const errors: { index: number; error: string }[] = [];
+  try {
+    const result = await bulkImportStructuredQuestions({
+      adminId: auth.ctx.userId,
+      questionSetId: parsed.data.questionSetId,
+      questions: parsed.data.questions,
+      idempotencyKey: parsed.data.idempotencyKey,
+      sourceType: parsed.data.sourceType,
+    });
 
-  for (let i = 0; i < parsed.data.questions.length; i++) {
-    const q = parsed.data.questions[i]!;
-    try {
-      const created = await createStructuredQuestion({
-        ...q,
-        questionSetId: parsed.data.questionSetId,
-        displayOrder: q.displayOrder ?? i + 1,
-      });
-      createdIds.push(created.id);
-    } catch (err) {
-      errors.push({
-        index: i,
-        error: err instanceof Error ? err.message : "Failed to import item",
+    if (!result.duplicateSubmission) {
+      await logAdminAudit({
+        adminId: auth.ctx.userId,
+        action: "questions.bulk_import",
+        targetType: "question_set",
+        targetId: parsed.data.questionSetId,
+        details: {
+          batchId: result.batchId,
+          importedCount: result.importedCount,
+          failedCount: result.failedCount,
+          sourceType: parsed.data.sourceType,
+        },
       });
     }
+
+    return NextResponse.json(result, {
+      status: result.importedCount === 0 && result.failedCount > 0 ? 400 : 201,
+    });
+  } catch (err) {
+    if (err instanceof DomainError) {
+      return NextResponse.json({ error: err.message, code: err.code }, { status: err.statusCode });
+    }
+    return NextResponse.json({ error: "Bulk import failed" }, { status: 500 });
   }
-
-  await logAdminAudit({
-    adminId: auth.ctx.userId,
-    action: "questions.bulk_import",
-    targetType: "question_set",
-    targetId: parsed.data.questionSetId,
-    details: { importedCount: createdIds.length, failedCount: errors.length },
-  });
-
-  return NextResponse.json(
-    {
-      importedCount: createdIds.length,
-      failedCount: errors.length,
-      errors,
-    },
-    { status: errors.length === parsed.data.questions.length ? 400 : 201 }
-  );
 }

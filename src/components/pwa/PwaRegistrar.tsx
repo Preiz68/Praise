@@ -9,15 +9,44 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
 }
 
-const DISMISS_KEY = "mg_pwa_install_dismissed";
+const DISMISS_KEY = "praevail_pwa_install_dismissed";
 
 export function PwaRegistrar() {
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [dismissed, setDismissed] = useState(true);
 
   useEffect(() => {
+    let cleanupVisibility: (() => void) | undefined;
+    let cleanupController: (() => void) | undefined;
+
     if ("serviceWorker" in navigator) {
-      navigator.serviceWorker.register("/sw.js").catch(() => {});
+      const hadController = Boolean(navigator.serviceWorker.controller);
+      let reloading = false;
+
+      const onControllerChange = () => {
+        if (!hadController || reloading) return;
+        reloading = true;
+        window.location.reload();
+      };
+      navigator.serviceWorker.addEventListener("controllerchange", onControllerChange);
+      cleanupController = () =>
+        navigator.serviceWorker.removeEventListener("controllerchange", onControllerChange);
+
+      navigator.serviceWorker
+        .register("/sw.js", { updateViaCache: "none" })
+        .then((registration) => {
+          void registration.update().catch(() => {});
+
+          const checkForUpdates = () => {
+            if (document.visibilityState === "visible") {
+              void registration.update().catch(() => {});
+            }
+          };
+          document.addEventListener("visibilitychange", checkForUpdates);
+          cleanupVisibility = () =>
+            document.removeEventListener("visibilitychange", checkForUpdates);
+        })
+        .catch(() => {});
     }
 
     const wasDismissed = window.localStorage.getItem(DISMISS_KEY) === "1";
@@ -31,7 +60,11 @@ export function PwaRegistrar() {
     };
 
     window.addEventListener("beforeinstallprompt", handler);
-    return () => window.removeEventListener("beforeinstallprompt", handler);
+    return () => {
+      window.removeEventListener("beforeinstallprompt", handler);
+      cleanupVisibility?.();
+      cleanupController?.();
+    };
   }, []);
 
   async function handleInstall() {
@@ -54,7 +87,7 @@ export function PwaRegistrar() {
   return (
     <div className="fixed bottom-4 right-4 z-50 flex items-center gap-3 rounded-xl border border-border bg-card p-3 shadow-lg">
       <div className="text-xs">
-        <p className="font-semibold text-foreground">Install MasteryGate</p>
+        <p className="font-semibold text-foreground">Install Praevail</p>
         <p className="text-muted-foreground">Quick home-screen access on mobile &amp; desktop</p>
       </div>
       <Button size="sm" onClick={handleInstall}>

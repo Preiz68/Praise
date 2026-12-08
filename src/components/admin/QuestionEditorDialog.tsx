@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Plus, Trash2, Upload, Loader2, X, CheckCircle2 } from "lucide-react";
 import {
   Dialog,
@@ -26,6 +26,7 @@ interface QuestionEditorDialogProps {
   endpointUrl: string;
   setIdFieldName: "questionSetId" | "practiceQuestionSetId";
   targetSetId: string;
+  questionId?: string | null;
   onSaved: () => void;
 }
 
@@ -35,11 +36,15 @@ export function QuestionEditorDialog({
   endpointUrl,
   setIdFieldName,
   targetSetId,
+  questionId,
   onSaved,
 }: QuestionEditorDialogProps) {
+  const isEditMode = Boolean(questionId);
+  const [loadingExisting, setLoadingExisting] = useState(false);
   const [questionType, setQuestionType] = useState<QuestionType>("mcq");
   const [promptMarkdown, setPromptMarkdown] = useState("");
   const [difficulty, setDifficulty] = useState<QuestionDifficulty>("medium");
+  const [marks, setMarks] = useState("1");
   const [status, setStatus] = useState<QuestionStatus>("published");
   const [explanationPrivate, setExplanationPrivate] = useState("");
 
@@ -55,6 +60,7 @@ export function QuestionEditorDialog({
   const [expectedText, setExpectedText] = useState("");
   const [alternativesText, setAlternativesText] = useState("");
   const [caseSensitive, setCaseSensitive] = useState(false);
+  const [maxLength, setMaxLength] = useState("");
 
   // Numerical
   const [numValue, setNumValue] = useState("0");
@@ -63,12 +69,109 @@ export function QuestionEditorDialog({
   const [expectedUnit, setExpectedUnit] = useState("");
   const [unitRequired, setUnitRequired] = useState(false);
 
+  // Essay
+  const [essayExpectedAnswer, setEssayExpectedAnswer] = useState("");
+  const [essayMarkingGuide, setEssayMarkingGuide] = useState("");
+  const [essayMinWords, setEssayMinWords] = useState("");
+  const [essayMaxWords, setEssayMaxWords] = useState("");
+  const [requiresManualGrading, setRequiresManualGrading] = useState(true);
+
   // Images
   const [uploadedImages, setUploadedImages] = useState<{ id: string; public_url: string }[]>([]);
   const [uploadingImage, setUploadingImage] = useState(false);
 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open || !questionId) return;
+
+    let active = true;
+    fetch(`/api/admin/questions/${questionId}`)
+      .then((r) => {
+        if (active) setLoadingExisting(true);
+        return r.json();
+      })
+      .then((data) => {
+        if (!active || !data.question) return;
+        const q = data.question;
+        setQuestionType((q.question_type as QuestionType) ?? "mcq");
+        setPromptMarkdown(String(q.prompt_markdown ?? ""));
+        setDifficulty((q.difficulty as QuestionDifficulty) ?? "medium");
+        setMarks(String(q.marks ?? 1));
+        setStatus((q.status as QuestionStatus) ?? "draft");
+        setExplanationPrivate(String(q.explanation_private ?? ""));
+        setUploadedImages(
+          (q.images ?? []).map((img: { id: string; public_url: string }) => ({
+            id: img.id,
+            public_url: img.public_url,
+          }))
+        );
+
+        const ansRows = (q.acceptedAnswers ?? []) as Array<{
+          correct_option_id?: string | null;
+          answer_text?: string | null;
+          case_sensitive?: boolean;
+          max_length?: number | null;
+          numeric_value?: number | null;
+          numeric_tolerance?: number | null;
+          tolerance_type?: "absolute" | "percentage";
+          expected_unit?: string | null;
+          unit_required?: boolean;
+        }>;
+
+        if (q.question_type === "mcq") {
+          const correctId = ansRows.find((a) => a.correct_option_id)?.correct_option_id;
+          const opts = (q.options ?? []) as Array<{
+            id: string;
+            option_label: string;
+            option_text: string;
+          }>;
+          setOptions(
+            opts.length > 0
+              ? opts.map((o, i) => ({
+                  label: o.option_label || String.fromCharCode(65 + i),
+                  text: o.option_text,
+                  isCorrect: o.id === correctId,
+                }))
+              : [
+                  { label: "A", text: "", isCorrect: true },
+                  { label: "B", text: "", isCorrect: false },
+                ]
+          );
+        } else if (q.question_type === "short_answer") {
+          const texts = ansRows.map((a) => a.answer_text).filter(Boolean) as string[];
+          setExpectedText(texts[0] ?? "");
+          setAlternativesText(texts.slice(1).join(", "));
+          setCaseSensitive(Boolean(ansRows[0]?.case_sensitive));
+          setMaxLength(ansRows[0]?.max_length ? String(ansRows[0].max_length) : "");
+        } else if (q.question_type === "numerical") {
+          const row = ansRows[0];
+          setNumValue(row?.numeric_value !== undefined && row?.numeric_value !== null ? String(row.numeric_value) : "0");
+          setNumTolerance(row?.numeric_tolerance !== undefined && row?.numeric_tolerance !== null ? String(row.numeric_tolerance) : "0");
+          setToleranceType(row?.tolerance_type ?? "absolute");
+          setExpectedUnit(row?.expected_unit ?? "");
+          setUnitRequired(Boolean(row?.unit_required));
+        } else if (q.question_type === "essay") {
+          const cfg = q.essay_config ?? {};
+          setEssayExpectedAnswer(String(cfg.expected_answer ?? ""));
+          setEssayMarkingGuide(String(cfg.marking_guide ?? ""));
+          setEssayMinWords(cfg.min_words ? String(cfg.min_words) : "");
+          setEssayMaxWords(cfg.max_words ? String(cfg.max_words) : "");
+          setRequiresManualGrading(cfg.requires_manual_grading !== false);
+        }
+      })
+      .catch(() => {
+        if (active) setError("Could not load question details.");
+      })
+      .finally(() => {
+        if (active) setLoadingExisting(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [open, questionId]);
 
   async function handleImageUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -101,6 +204,7 @@ export function QuestionEditorDialog({
       questionType,
       promptMarkdown,
       difficulty,
+      marks: Number(marks) > 0 ? Number(marks) : 1,
       status,
       explanationPrivate: explanationPrivate || null,
       imageIds: uploadedImages.map((i) => i.id),
@@ -118,8 +222,9 @@ export function QuestionEditorDialog({
         caseSensitive,
         trimWhitespace: true,
         collapseWhitespace: true,
+        maxLength: maxLength ? Number(maxLength) : null,
       };
-    } else {
+    } else if (questionType === "numerical") {
       payload.numericalAnswer = {
         value: Number(numValue),
         tolerance: Number(numTolerance),
@@ -127,10 +232,19 @@ export function QuestionEditorDialog({
         expectedUnit: expectedUnit.trim() || null,
         unitRequired,
       };
+    } else if (questionType === "essay") {
+      payload.essayConfig = {
+        expectedAnswer: essayExpectedAnswer.trim() || null,
+        markingGuide: essayMarkingGuide.trim() || null,
+        minWords: essayMinWords ? Number(essayMinWords) : null,
+        maxWords: essayMaxWords ? Number(essayMaxWords) : null,
+        requiresManualGrading,
+      };
     }
 
-    const res = await fetch(endpointUrl, {
-      method: "POST",
+    const targetUrl = isEditMode ? `/api/admin/questions/${questionId}` : endpointUrl;
+    const res = await fetch(targetUrl, {
+      method: isEditMode ? "PATCH" : "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
@@ -153,7 +267,7 @@ export function QuestionEditorDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Create Question</DialogTitle>
+          <DialogTitle>{isEditMode ? "Edit Question" : "Create Question"}</DialogTitle>
           <DialogDescription>
             Use <code className="rounded bg-secondary px-1 py-0.5 text-xs">$...$</code> for inline
             KaTeX math or{" "}
@@ -162,10 +276,15 @@ export function QuestionEditorDialog({
           </DialogDescription>
         </DialogHeader>
 
+        {loadingExisting ? (
+          <div className="flex items-center justify-center py-12 text-sm text-muted-foreground gap-2">
+            <Loader2 className="h-4 w-4 animate-spin" /> Loading question details...
+          </div>
+        ) : (
         <form onSubmit={handleSubmit} className="space-y-5">
           {error && <Alert variant="destructive">{error}</Alert>}
 
-          <div className="grid gap-3 sm:grid-cols-3">
+          <div className="grid gap-3 sm:grid-cols-4">
             <div className="space-y-1.5">
               <Label htmlFor="q-type">Type</Label>
               <Select
@@ -176,6 +295,7 @@ export function QuestionEditorDialog({
                 <option value="mcq">Multiple Choice</option>
                 <option value="short_answer">Short Answer</option>
                 <option value="numerical">Numerical</option>
+                <option value="essay">Long Answer / Essay</option>
               </Select>
             </div>
             <div className="space-y-1.5">
@@ -191,6 +311,17 @@ export function QuestionEditorDialog({
               </Select>
             </div>
             <div className="space-y-1.5">
+              <Label htmlFor="q-marks">Marks</Label>
+              <Input
+                id="q-marks"
+                type="number"
+                min="0.5"
+                step="0.5"
+                value={marks}
+                onChange={(e) => setMarks(e.target.value)}
+              />
+            </div>
+            <div className="space-y-1.5">
               <Label htmlFor="q-status">Status</Label>
               <Select
                 id="q-status"
@@ -199,6 +330,7 @@ export function QuestionEditorDialog({
               >
                 <option value="published">Published</option>
                 <option value="draft">Draft</option>
+                <option value="needs_review">Needs Review</option>
                 <option value="archived">Archived</option>
               </Select>
             </div>
@@ -381,13 +513,27 @@ export function QuestionEditorDialog({
                     placeholder="e.g. photo-synthesis, light synthesis"
                   />
                 </div>
-                <div className="flex items-center gap-2.5 pt-1">
-                  <Switch
-                    id="q-case-sensitive"
-                    checked={caseSensitive}
-                    onCheckedChange={setCaseSensitive}
-                  />
-                  <Label htmlFor="q-case-sensitive">Case sensitive matching</Label>
+                <div className="grid gap-3 sm:grid-cols-2 items-center pt-1">
+                  <div className="flex items-center gap-2.5">
+                    <Switch
+                      id="q-case-sensitive"
+                      checked={caseSensitive}
+                      onCheckedChange={setCaseSensitive}
+                    />
+                    <Label htmlFor="q-case-sensitive">Case sensitive matching</Label>
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="q-max-len">Max Answer Length (optional)</Label>
+                    <Input
+                      id="q-max-len"
+                      type="number"
+                      min={1}
+                      max={2000}
+                      value={maxLength}
+                      onChange={(e) => setMaxLength(e.target.value)}
+                      placeholder="e.g. 50"
+                    />
+                  </div>
                 </div>
               </div>
             )}
@@ -448,6 +594,65 @@ export function QuestionEditorDialog({
                 </div>
               </div>
             )}
+
+            {questionType === "essay" && (
+              <div className="space-y-3">
+                <div className="space-y-1.5">
+                  <Label htmlFor="q-essay-guide">Marking Guide / Key Points</Label>
+                  <Textarea
+                    id="q-essay-guide"
+                    rows={3}
+                    value={essayMarkingGuide}
+                    onChange={(e) => setEssayMarkingGuide(e.target.value)}
+                    placeholder="- Key concept 1&#10;- Key concept 2"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="q-essay-expected">Expected Model Answer (Optional)</Label>
+                  <Textarea
+                    id="q-essay-expected"
+                    rows={2}
+                    value={essayExpectedAnswer}
+                    onChange={(e) => setEssayExpectedAnswer(e.target.value)}
+                    placeholder="Reference response for graders..."
+                  />
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="q-essay-min-words">Min Words (Optional)</Label>
+                    <Input
+                      id="q-essay-min-words"
+                      type="number"
+                      min={0}
+                      value={essayMinWords}
+                      onChange={(e) => setEssayMinWords(e.target.value)}
+                      placeholder="e.g. 50"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="q-essay-max-words">Max Words (Optional)</Label>
+                    <Input
+                      id="q-essay-max-words"
+                      type="number"
+                      min={1}
+                      value={essayMaxWords}
+                      onChange={(e) => setEssayMaxWords(e.target.value)}
+                      placeholder="e.g. 500"
+                    />
+                  </div>
+                </div>
+                <div className="flex items-center gap-2.5 pt-1">
+                  <Switch
+                    id="q-manual-grading"
+                    checked={requiresManualGrading}
+                    onCheckedChange={setRequiresManualGrading}
+                  />
+                  <Label htmlFor="q-manual-grading">
+                    Requires manual administrator grading (never auto-marked)
+                  </Label>
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="space-y-1.5">
@@ -468,10 +673,11 @@ export function QuestionEditorDialog({
             </Button>
             <Button type="submit" disabled={saving}>
               {saving && <Loader2 className="h-4 w-4 animate-spin" />}
-              {saving ? "Saving..." : "Save Question"}
+              {saving ? "Saving..." : isEditMode ? "Update Question" : "Save Question"}
             </Button>
           </div>
         </form>
+        )}
       </DialogContent>
     </Dialog>
   );

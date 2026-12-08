@@ -109,5 +109,10 @@ export function verifySubmittedAnswer(
     });
   }
 
+  if (submitted.questionType === "essay") {
+    // Long-answer / essay questions MUST NEVER be auto-graded via string comparison.
+    return false;
+  }
+
   return false;
 }

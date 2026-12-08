@@ -5,6 +5,51 @@ import { docIdSchema, questionInputSchema } from "@/lib/validation/schemas";
 
 const updateQuestionSchema = questionInputSchema.partial();
 
+export const GET = createProtectedRoute<undefined, { id: string }>(
+  {
+    auth: "admin",
+    routeName: "GET /api/admin/questions/[id]",
+  },
+  async ({ params }) => {
+    if (!docIdSchema.safeParse(params.id).success) {
+      throw Errors.validation("Invalid question ID");
+    }
+
+    const db = getAdminDb();
+    const [qSnap, optsSnap, ansSnap, imgSnap] = await Promise.all([
+      db.collection("questions").doc(params.id).get(),
+      db.collection("question_options").where("question_id", "==", params.id).get(),
+      db.collection("accepted_answers").where("question_id", "==", params.id).get(),
+      db.collection("question_images").where("question_id", "==", params.id).get(),
+    ]);
+
+    if (!qSnap.exists) {
+      throw Errors.notFound("Question not found");
+    }
+
+    const options = optsSnap.docs
+      .map((d) => ({ id: d.id, ...d.data() }))
+      .sort(
+        (a, b) =>
+          Number((a as { display_order?: number }).display_order ?? 1) -
+          Number((b as { display_order?: number }).display_order ?? 1)
+      );
+
+    const acceptedAnswers = ansSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    const images = imgSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+
+    return {
+      question: {
+        id: qSnap.id,
+        ...qSnap.data(),
+        options,
+        acceptedAnswers,
+        images,
+      },
+    };
+  }
+);
+
 export const PATCH = createProtectedRoute<typeof updateQuestionSchema, { id: string }>(
   {
     auth: "admin",
@@ -31,12 +76,25 @@ export const PATCH = createProtectedRoute<typeof updateQuestionSchema, { id: str
     const batch = db.batch();
 
     const updates: Record<string, unknown> = { updated_at: now };
+    if (body.questionSetId !== undefined) updates.question_set_id = body.questionSetId;
+    if (body.questionType !== undefined) updates.question_type = body.questionType;
     if (body.promptMarkdown !== undefined) updates.prompt_markdown = body.promptMarkdown;
     if (body.difficulty !== undefined) updates.difficulty = body.difficulty;
+    if (body.marks !== undefined) updates.marks = body.marks;
     if (body.displayOrder !== undefined) updates.display_order = body.displayOrder;
     if (body.status !== undefined) updates.status = body.status;
     if (body.explanationPrivate !== undefined) {
       updates.explanation_private = body.explanationPrivate;
+    }
+    if (body.essayConfig !== undefined) {
+      updates.essay_config = {
+        expected_answer: body.essayConfig.expectedAnswer ?? null,
+        marking_guide: body.essayConfig.markingGuide ?? null,
+        rubric: body.essayConfig.rubric ?? null,
+        min_words: body.essayConfig.minWords ?? null,
+        max_words: body.essayConfig.maxWords ?? null,
+        requires_manual_grading: body.essayConfig.requiresManualGrading ?? true,
+      };
     }
     batch.update(qRef, updates);
 
@@ -92,6 +150,7 @@ export const PATCH = createProtectedRoute<typeof updateQuestionSchema, { id: str
           case_sensitive: body.shortAnswers.caseSensitive,
           trim_whitespace: body.shortAnswers.trimWhitespace,
           collapse_whitespace: body.shortAnswers.collapseWhitespace,
+          max_length: body.shortAnswers.maxLength ?? null,
           numeric_value: null,
           numeric_tolerance: 0,
           tolerance_type: "absolute",

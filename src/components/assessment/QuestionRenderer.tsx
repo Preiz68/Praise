@@ -5,6 +5,7 @@ import Image from "next/image";
 import { Check } from "lucide-react";
 import { MathText } from "@/components/math/MathText";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils/cn";
@@ -40,6 +41,10 @@ export function buildAnswerPayload(
   if (question.question_type === "short_answer") {
     if (!state.textAnswer.trim()) return null;
     return { questionType: "short_answer", textAnswer: state.textAnswer };
+  }
+  if (question.question_type === "essay") {
+    if (!state.textAnswer.trim()) return null;
+    return { questionType: "essay", essayText: state.textAnswer };
   }
   if (!state.numericValue.trim()) return null;
   return {
@@ -177,12 +182,47 @@ export function QuestionRenderer({
             id="short-answer-input"
             value={textAnswer}
             disabled={disabled}
+            maxLength={question.max_length ?? undefined}
             onChange={(e) => onChangeTextAnswer(e.target.value)}
             onKeyDown={handleInputKeyDown}
             placeholder="Type your concise answer..."
             autoComplete="off"
             className="h-11 text-base"
           />
+          {question.max_length && (
+            <p className="text-xs text-muted-foreground">
+              Maximum {question.max_length} characters
+            </p>
+          )}
+        </div>
+      )}
+
+      {question.question_type === "essay" && (
+        <div className="space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <Label htmlFor="essay-answer-input">Your Written Response</Label>
+            <span className="text-xs text-muted-foreground tabular-nums">
+              {textAnswer.trim() ? textAnswer.trim().split(/\s+/).length : 0} words
+              {question.essay_constraints?.min_words
+                ? ` · min ${question.essay_constraints.min_words}`
+                : ""}
+              {question.essay_constraints?.max_words
+                ? ` · max ${question.essay_constraints.max_words}`
+                : ""}
+            </span>
+          </div>
+          <Textarea
+            id="essay-answer-input"
+            rows={7}
+            value={textAnswer}
+            disabled={disabled}
+            onChange={(e) => onChangeTextAnswer(e.target.value)}
+            placeholder="Write a clear, structured response..."
+            className="text-base leading-relaxed"
+          />
+          <p className="text-xs text-muted-foreground">
+            This long-answer question is evaluated by an instructor/administrator.
+          </p>
         </div>
       )}
 

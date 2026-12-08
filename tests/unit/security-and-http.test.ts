@@ -69,17 +69,17 @@ describe("Security & HTTP Layer Contracts", () => {
 
   describe("CSRF same-origin & Proxy protections", () => {
     it("allows same-origin and non-mutating requests", () => {
-      const getReq = new NextRequest("https://masterygate.app/api/profile", {
+      const getReq = new NextRequest("https://praevail.app/api/profile", {
         method: "GET",
         headers: { origin: "https://evil.example.com" },
       });
       expect(() => verifySameOriginRequest(getReq)).not.toThrow();
 
-      const sameOriginPost = new NextRequest("https://masterygate.app/api/auth/session", {
+      const sameOriginPost = new NextRequest("https://praevail.app/api/auth/session", {
         method: "POST",
         headers: {
-          host: "masterygate.app",
-          origin: "https://masterygate.app",
+          host: "praevail.app",
+          origin: "https://praevail.app",
           "sec-fetch-site": "same-origin",
         },
       });
@@ -87,10 +87,10 @@ describe("Security & HTTP Layer Contracts", () => {
     });
 
     it("rejects cross-origin POST/PATCH/DELETE mutations at handler and proxy boundary", async () => {
-      const crossOriginPost = new NextRequest("https://masterygate.app/api/auth/logout", {
+      const crossOriginPost = new NextRequest("https://praevail.app/api/auth/logout", {
         method: "POST",
         headers: {
-          host: "masterygate.app",
+          host: "praevail.app",
           origin: "https://attacker.example.com",
         },
       });
@@ -99,10 +99,10 @@ describe("Security & HTTP Layer Contracts", () => {
       const proxyRes = await proxy(crossOriginPost);
       expect(proxyRes.status).toBe(403);
 
-      const crossSiteFetchMeta = new NextRequest("https://masterygate.app/api/profile", {
+      const crossSiteFetchMeta = new NextRequest("https://praevail.app/api/profile", {
         method: "PATCH",
         headers: {
-          host: "masterygate.app",
+          host: "praevail.app",
           "sec-fetch-site": "cross-site",
         },
       });
@@ -110,7 +110,7 @@ describe("Security & HTTP Layer Contracts", () => {
     });
 
     it("preserves full path and query string cleanly when proxy redirects unauthenticated users", async () => {
-      const req = new NextRequest("https://masterygate.app/arena?tab=challenges&opponent=abc_1");
+      const req = new NextRequest("https://praevail.app/arena?tab=challenges&opponent=abc_1");
       const res = await proxy(req);
       expect(res.status).toBe(307);
       const location = new URL(res.headers.get("location")!);

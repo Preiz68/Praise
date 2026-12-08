@@ -15,7 +15,7 @@ export default function OfflinePage() {
           </div>
           <CardTitle>You are offline</CardTitle>
           <CardDescription>
-            MasteryGate verifies all assessment answers and progression directly with the server.
+            Praevail verifies all assessment answers and progression directly with the server.
             Reconnect to continue your session safely.
           </CardDescription>
         </CardHeader>

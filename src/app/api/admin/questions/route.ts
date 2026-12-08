@@ -12,19 +12,111 @@ export const GET = createProtectedRoute(
     routeName: "GET /api/admin/questions",
   },
   async ({ request }) => {
-    const questionSetId = request.nextUrl.searchParams.get("questionSetId");
+    const sp = request.nextUrl.searchParams;
+    const questionSetId = sp.get("questionSetId");
+    const subjectId = sp.get("subjectId");
+    const topicId = sp.get("topicId");
+    const questionType = sp.get("questionType");
+    const status = sp.get("status");
+    const difficulty = sp.get("difficulty");
+    const search = (sp.get("search") ?? "").trim().toLowerCase();
+    const limitParam = Number(sp.get("limit") ?? 100);
+    const offsetParam = Number(sp.get("offset") ?? 0);
+    const limit = Number.isFinite(limitParam) ? Math.min(Math.max(1, limitParam), 500) : 100;
+    const offset = Number.isFinite(offsetParam) ? Math.max(0, offsetParam) : 0;
+
     const db = getAdminDb();
 
-    const snap =
+    const [questionsSnap, setsSnap, topicsSnap, subjectsSnap] = await Promise.all([
       questionSetId && docIdSchema.safeParse(questionSetId).success
-        ? await db.collection("questions").where("question_set_id", "==", questionSetId).get()
-        : await db.collection("questions").get();
+        ? db.collection("questions").where("question_set_id", "==", questionSetId).get()
+        : db.collection("questions").get(),
+      db.collection("question_sets").get(),
+      db.collection("topics").get(),
+      db.collection("subjects").get(),
+    ]);
 
-    const questions = mapSnapDocs(snap.docs).sort(
-      (a, b) => Number(a.display_order ?? 1) - Number(b.display_order ?? 1)
+    const setMap = new Map<string, { title: string; topic_id: string }>();
+    for (const d of setsSnap.docs) {
+      setMap.set(d.id, {
+        title: String(d.data().title ?? ""),
+        topic_id: String(d.data().topic_id ?? ""),
+      });
+    }
+    const topicMap = new Map<string, { title: string; subject_id: string }>();
+    for (const d of topicsSnap.docs) {
+      topicMap.set(d.id, {
+        title: String(d.data().title ?? ""),
+        subject_id: String(d.data().subject_id ?? ""),
+      });
+    }
+    const subjectMap = new Map<string, { title: string }>();
+    for (const d of subjectsSnap.docs) {
+      subjectMap.set(d.id, { title: String(d.data().title ?? "") });
+    }
+
+    let items = mapSnapDocs(questionsSnap.docs).map((q) => {
+      const rec = q as Record<string, unknown>;
+      const setId = String(rec.question_set_id ?? "");
+      const setMeta = setMap.get(setId);
+      const resolvedTopicId = String(rec.topic_id ?? setMeta?.topic_id ?? "");
+      const topicMeta = topicMap.get(resolvedTopicId);
+      const resolvedSubjectId = String(rec.subject_id ?? topicMeta?.subject_id ?? "");
+      const subjectMeta = subjectMap.get(resolvedSubjectId);
+
+      return {
+        ...rec,
+        id: q.id,
+        question_type: String(rec.question_type ?? ""),
+        status: String(rec.status ?? ""),
+        difficulty: String(rec.difficulty ?? ""),
+        prompt_markdown: String(rec.prompt_markdown ?? ""),
+        subject_id: resolvedSubjectId || null,
+        topic_id: resolvedTopicId || null,
+        question_set_title: setMeta?.title ?? null,
+        topic_title: topicMeta?.title ?? null,
+        subject_title: subjectMeta?.title ?? null,
+      };
+    });
+
+    if (subjectId && docIdSchema.safeParse(subjectId).success) {
+      items = items.filter((q) => q.subject_id === subjectId);
+    }
+    if (topicId && docIdSchema.safeParse(topicId).success) {
+      items = items.filter((q) => q.topic_id === topicId);
+    }
+    if (questionType && questionType !== "all") {
+      items = items.filter((q) => q.question_type === questionType);
+    }
+    if (status && status !== "all") {
+      items = items.filter((q) => q.status === status);
+    }
+    if (difficulty && difficulty !== "all") {
+      items = items.filter((q) => q.difficulty === difficulty);
+    }
+    if (search) {
+      items = items.filter(
+        (q) =>
+          String(q.prompt_markdown ?? "").toLowerCase().includes(search) ||
+          String(q.id).toLowerCase().includes(search) ||
+          String(q.subject_title ?? "").toLowerCase().includes(search) ||
+          String(q.topic_title ?? "").toLowerCase().includes(search)
+      );
+    }
+
+    items.sort(
+      (a, b) =>
+        Number((a as { display_order?: unknown }).display_order ?? 1) -
+          Number((b as { display_order?: unknown }).display_order ?? 1) ||
+        String((b as { created_at?: unknown }).created_at ?? "").localeCompare(
+          String((a as { created_at?: unknown }).created_at ?? "")
+        )
     );
 
-    return { questions };
+    const total = items.length;
+    const paginated = items.slice(offset, offset + limit);
+
+    return { questions: paginated, total };
   }
 );
 

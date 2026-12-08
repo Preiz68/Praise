@@ -1810,6 +1810,56 @@ export async function listStudentArenaOverview(studentId: string): Promise<{
   };
 }
 
+/**
+ * Lightweight Arena summary for the student dashboard.
+ * Queries only live states involving the student (single-field array-contains, no composite index).
+ */
+export async function getStudentDashboardArenaSummary(studentId: string): Promise<{
+  profile: Awaited<ReturnType<typeof getCompetitiveProfile>>;
+  activeBattleId: string | null;
+  activeBattlesCount: number;
+  incomingChallengesCount: number;
+}> {
+  const db = getAdminDb();
+
+  const [profile, participantSnap, invitedSnap] = await Promise.all([
+    getCompetitiveProfile(studentId),
+    db.collection("battle_live_states").where("participant_ids", "array-contains", studentId).get(),
+    db.collection("battle_live_states").where("invited_ids", "array-contains", studentId).get(),
+  ]);
+
+  const nowMs = Date.now();
+  const activeBattles: BattleLiveStateDoc[] = [];
+
+  for (const doc of participantSnap.docs) {
+    const live = doc.data() as BattleLiveStateDoc;
+    if (live.status === "countdown" || live.status === "active") {
+      const endsMs = live.battle_ends_at ? Date.parse(live.battle_ends_at) : null;
+      if (!endsMs || nowMs < endsMs + 2000) {
+        activeBattles.push(live);
+      }
+    }
+  }
+
+  let incomingChallengesCount = 0;
+  for (const doc of invitedSnap.docs) {
+    const live = doc.data() as BattleLiveStateDoc;
+    const isParticipant = (live.participant_ids ?? []).includes(studentId);
+    if (!isParticipant && (live.status === "pending_invite" || live.status === "lobby")) {
+      incomingChallengesCount++;
+    }
+  }
+
+  activeBattles.sort((a, b) => String(b.updated_at ?? "").localeCompare(String(a.updated_at ?? "")));
+
+  return {
+    profile,
+    activeBattleId: activeBattles[0]?.battle_id ?? null,
+    activeBattlesCount: activeBattles.length,
+    incomingChallengesCount,
+  };
+}
+
 export async function submitBattleReport(params: {
   battleId: string;
   reporterId: string;

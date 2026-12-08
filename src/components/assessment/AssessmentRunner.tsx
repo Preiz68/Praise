@@ -374,7 +374,7 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
               />
               <div className="flex justify-between text-[11px] text-muted-foreground">
                 <span>0%</span>
-                <span className="font-medium text-foreground">{threshold}% mastery gate</span>
+                <span className="font-medium text-foreground">{threshold}% mastery threshold</span>
                 <span>100%</span>
               </div>
             </div>

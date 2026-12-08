@@ -1,9 +1,9 @@
 import { test, expect } from "@playwright/test";
 
-test.describe("MasteryGate Core E2E & Security Smoke", () => {
+test.describe("Praevail Core E2E & Security Smoke", () => {
   test("renders public landing page cleanly on desktop and mobile", async ({ page }) => {
     await page.goto("/");
-    await expect(page.getByText("MasteryGate")).toBeVisible();
+    await expect(page.getByText("Praevail")).toBeVisible();
     await expect(page.getByRole("link", { name: /Sign in/i }).first()).toBeVisible();
     await expect(page.getByRole("link", { name: /Student Sign Up/i })).toBeVisible();
   });

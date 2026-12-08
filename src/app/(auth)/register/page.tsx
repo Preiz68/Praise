@@ -93,11 +93,11 @@ function RegisterForm() {
           <Link href="/" className="inline-flex items-center gap-2.5 group">
             <img
               src="/icons/icon.svg"
-              alt="MasteryGate"
+              alt="Praevail"
               className="h-9 w-9 rounded-xl shadow-[0_2px_8px_rgb(12_110_92/0.3)] transition-transform group-hover:scale-[1.03]"
             />
             <span className="text-base font-bold tracking-[-0.02em] text-foreground">
-              MasteryGate
+              Praevail
             </span>
           </Link>
         </div>

@@ -24,6 +24,7 @@ import {
   Swords,
   Trophy,
   MoreHorizontal,
+  Upload,
 } from "lucide-react";
 import { cn } from "@/lib/utils/cn";
 import { getFirebaseClientAuth } from "@/lib/firebase/client";
@@ -46,7 +47,8 @@ export interface NavItem {
     | "analytics"
     | "settings"
     | "arena"
-    | "competitive";
+    | "competitive"
+    | "upload";
 }
 
 const ICONS = {
@@ -62,6 +64,7 @@ const ICONS = {
   settings: Settings,
   arena: Swords,
   competitive: Trophy,
+  upload: Upload,
 } as const;
 
 export const STUDENT_NAV_ITEMS: NavItem[] = [
@@ -69,15 +72,19 @@ export const STUDENT_NAV_ITEMS: NavItem[] = [
   { href: "/subjects", label: "Subjects", shortLabel: "Subjects", icon: "subjects" },
   { href: "/arena", label: "Academic Arena", shortLabel: "Arena", icon: "arena" },
   { href: "/practice", label: "Practice", shortLabel: "Practice", icon: "practice" },
-  { href: "/arena/profile/me", label: "Competitive Profile", shortLabel: "Ranks", icon: "competitive" },
+  { href: "/rankings", label: "Rankings", shortLabel: "Rankings", icon: "competitive" },
+  { href: "/analytics", label: "Analytics", shortLabel: "Analytics", icon: "analytics" },
   { href: "/history", label: "History", shortLabel: "History", icon: "history" },
   { href: "/profile", label: "Profile", shortLabel: "Profile", icon: "profile" },
 ];
 
 export const ADMIN_NAV_ITEMS: NavItem[] = [
   { href: "/admin", label: "Overview", shortLabel: "Home", icon: "dashboard" },
+  { href: "/admin/curriculum", label: "Question Bank", shortLabel: "Bank", icon: "questions" },
+  { href: "/admin/curriculum/bulk-import", label: "Bulk Import", shortLabel: "Import", icon: "upload" },
+  { href: "/admin/curriculum/subjects", label: "Subjects & Topics", shortLabel: "Subjects", icon: "subjects" },
+  { href: "/admin/curriculum/import-history", label: "Import History", shortLabel: "History", icon: "history" },
   { href: "/admin/students", label: "Students", shortLabel: "Students", icon: "students" },
-  { href: "/admin/curriculum", label: "Curriculum & Questions", shortLabel: "Curriculum", icon: "curriculum" },
   { href: "/admin/arena", label: "Arena Control", shortLabel: "Arena", icon: "arena" },
   { href: "/admin/practice", label: "Practice Bank", shortLabel: "Practice", icon: "practice" },
   { href: "/admin/analytics", label: "Analytics & Exports", shortLabel: "Analytics", icon: "analytics" },
@@ -215,12 +222,12 @@ export function AppShell({
           >
             <img
               src="/icons/icon.svg"
-              alt="MasteryGate"
+              alt="Praevail"
               className="h-9 w-9 shrink-0 rounded-xl shadow-[0_2px_8px_rgb(12_110_92/0.25)] transition-transform group-hover:scale-[1.03]"
             />
             <div>
               <p className="text-sm font-bold tracking-[-0.02em] leading-none text-foreground">
-                MasteryGate
+                Praevail
               </p>
               <p className="mt-1 text-[11px] font-medium text-muted-foreground">
                 {role === "admin" ? "Admin Console" : "Student Portal"}
@@ -338,12 +345,12 @@ export function AppShell({
         >
           <img
             src="/icons/icon.svg"
-            alt="MasteryGate"
+            alt="Praevail"
             className="h-8 w-8 shrink-0 rounded-lg shadow-[0_2px_6px_rgb(12_110_92/0.25)]"
           />
           <div className="min-w-0">
             <span className="block truncate text-sm font-bold tracking-[-0.02em] text-foreground">
-              MasteryGate
+              Praevail
             </span>
           </div>
         </Link>

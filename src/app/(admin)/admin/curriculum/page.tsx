@@ -1,17 +1,29 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
-import { Plus, ArrowUp, ArrowDown, Upload, Trash2, ChevronRight, FileQuestion } from "lucide-react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import {
+  Plus,
+  Upload,
+  Trash2,
+  ChevronRight,
+  FileQuestion,
+  Search,
+  Edit3,
+  Copy,
+  BookOpen,
+  History,
+  Loader2,
+} from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
+import { Select } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
 import { Alert } from "@/components/ui/alert";
 import { EmptyState } from "@/components/ui/empty-state";
 import { MathText } from "@/components/math/MathText";
 import { QuestionEditorDialog } from "@/components/admin/QuestionEditorDialog";
-import { cn } from "@/lib/utils/cn";
 import {
   Dialog,
   DialogContent,
@@ -23,18 +35,14 @@ import {
 interface SubjectItem {
   id: string;
   title: string;
-  description: string;
-  display_order: number;
-  is_published: boolean;
+  is_archived?: boolean;
 }
 
 interface TopicItem {
   id: string;
   subject_id: string;
   title: string;
-  description: string;
-  display_order: number;
-  is_published: boolean;
+  is_archived?: boolean;
 }
 
 interface QuestionSetItem {
@@ -47,575 +55,704 @@ interface QuestionSetItem {
 
 interface QuestionRow {
   id: string;
+  question_set_id: string;
+  subject_id?: string | null;
+  topic_id?: string | null;
+  subject_title?: string | null;
+  topic_title?: string | null;
+  question_set_title?: string | null;
   question_type: string;
   prompt_markdown: string;
   difficulty: string;
+  marks?: number;
   status: string;
+  created_at?: string;
 }
 
-export default function AdminCurriculumPage() {
-  const [subjects, setSubjects] = useState<SubjectItem[]>([]);
-  const [selectedSubjectId, setSelectedSubjectId] = useState<string>("");
-  const [topics, setTopics] = useState<TopicItem[]>([]);
-  const [selectedTopicId, setSelectedTopicId] = useState<string>("");
-  const [questionSets, setQuestionSets] = useState<QuestionSetItem[]>([]);
-  const [selectedSetId, setSelectedSetId] = useState<string>("");
-  const [questions, setQuestions] = useState<QuestionRow[]>([]);
+const PAGE_SIZE = 25;
 
-  const [newSubjectTitle, setNewSubjectTitle] = useState("");
-  const [newTopicTitle, setNewTopicTitle] = useState("");
-  const [newSetTitle, setNewSetTitle] = useState("");
+export default function AdminQuestionBankStudioPage() {
+  const [subjects, setSubjects] = useState<SubjectItem[]>([]);
+  const [topics, setTopics] = useState<TopicItem[]>([]);
+  const [questionSets, setQuestionSets] = useState<QuestionSetItem[]>([]);
+  const [allSets, setAllSets] = useState<QuestionSetItem[]>([]);
+
+  // Filters
+  const [subjectId, setSubjectId] = useState("");
+  const [topicId, setTopicId] = useState("");
+  const [questionSetId, setQuestionSetId] = useState("");
+  const [questionType, setQuestionType] = useState("all");
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [difficultyFilter, setDifficultyFilter] = useState("all");
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(0);
+
+  const [questions, setQuestions] = useState<QuestionRow[]>([]);
+  const [totalQuestions, setTotalQuestions] = useState(0);
+  const [loading, setLoading] = useState(true);
+
+  // Selection & Editor
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [editorOpen, setEditorOpen] = useState(false);
-  const [importOpen, setImportOpen] = useState(false);
-  const [importJson, setImportJson] = useState("");
+  const [editingQuestionId, setEditingQuestionId] = useState<string | null>(null);
+  const [moveModalOpen, setMoveModalOpen] = useState(false);
+  const [moveTargetSetId, setMoveTargetSetId] = useState("");
+  const [newSetTitle, setNewSetTitle] = useState("");
   const [feedback, setFeedback] = useState<{ type: "success" | "destructive"; text: string } | null>(
     null
   );
 
-  const loadSubjects = useCallback(async () => {
-    const res = await fetch("/api/admin/subjects");
-    const data = await res.json();
-    const list = (data.subjects ?? []) as SubjectItem[];
-    setSubjects(list);
-    if (list[0] && !selectedSubjectId) {
-      setSelectedSubjectId(list[0].id);
-    }
-  }, [selectedSubjectId]);
-
-  const loadTopics = useCallback(async (subjectId: string) => {
-    if (!subjectId) {
-      setTopics([]);
-      return;
-    }
-    const res = await fetch(`/api/admin/topics?subjectId=${subjectId}`);
-    const data = await res.json();
-    const list = (data.topics ?? []) as TopicItem[];
-    setTopics(list);
-    if (list[0]) setSelectedTopicId(list[0].id);
-    else setSelectedTopicId("");
-  }, []);
-
-  const loadSets = useCallback(async (topicId: string) => {
-    if (!topicId) {
-      setQuestionSets([]);
-      return;
-    }
-    const res = await fetch(`/api/admin/question-sets?topicId=${topicId}`);
-    const data = await res.json();
-    const list = (data.questionSets ?? []) as QuestionSetItem[];
-    setQuestionSets(list);
-    if (list[0]) setSelectedSetId(list[0].id);
-    else setSelectedSetId("");
-  }, []);
-
-  const loadQuestions = useCallback(async (setId: string) => {
-    if (!setId) {
-      setQuestions([]);
-      return;
-    }
-    const res = await fetch(`/api/admin/questions?questionSetId=${setId}`);
-    const data = await res.json();
-    setQuestions(data.questions ?? []);
+  useEffect(() => {
+    Promise.all([
+      fetch("/api/admin/subjects").then((r) => r.json()),
+      fetch("/api/admin/question-sets").then((r) => r.json()),
+    ]).then(([subData, setData]) => {
+      setSubjects(subData.subjects ?? []);
+      setAllSets(setData.questionSets ?? []);
+    });
   }, []);
 
   useEffect(() => {
+    if (!subjectId) return;
     let active = true;
-    fetch("/api/admin/subjects")
+    fetch(`/api/admin/topics?subjectId=${subjectId}`)
       .then((r) => r.json())
       .then((data) => {
         if (!active) return;
-        const list = (data.subjects ?? []) as SubjectItem[];
-        setSubjects(list);
-        if (list[0]) setSelectedSubjectId((prev) => prev || list[0]!.id);
+        setTopics(data.topics ?? []);
+        setTopicId("");
       });
     return () => {
       active = false;
     };
-  }, []);
+  }, [subjectId]);
 
   useEffect(() => {
-    if (!selectedSubjectId) return;
+    if (!topicId) return;
     let active = true;
-    fetch(`/api/admin/topics?subjectId=${selectedSubjectId}`)
-      .then((r) => r.json())
-      .then((data) => {
-        if (!active) return;
-        const list = (data.topics ?? []) as TopicItem[];
-        setTopics(list);
-        setSelectedTopicId(list[0]?.id ?? "");
-      });
-    return () => {
-      active = false;
-    };
-  }, [selectedSubjectId]);
-
-  useEffect(() => {
-    if (!selectedTopicId) return;
-    let active = true;
-    fetch(`/api/admin/question-sets?topicId=${selectedTopicId}`)
+    fetch(`/api/admin/question-sets?topicId=${topicId}`)
       .then((r) => r.json())
       .then((data) => {
         if (!active) return;
         const list = (data.questionSets ?? []) as QuestionSetItem[];
         setQuestionSets(list);
-        setSelectedSetId(list[0]?.id ?? "");
+        setQuestionSetId("");
       });
     return () => {
       active = false;
     };
-  }, [selectedTopicId]);
+  }, [topicId]);
+
+  const loadQuestions = useCallback(async () => {
+    setLoading(true);
+    try {
+      const params = new URLSearchParams();
+      if (subjectId) params.set("subjectId", subjectId);
+      if (topicId) params.set("topicId", topicId);
+      if (questionSetId) params.set("questionSetId", questionSetId);
+      if (questionType !== "all") params.set("questionType", questionType);
+      if (statusFilter !== "all") params.set("status", statusFilter);
+      if (difficultyFilter !== "all") params.set("difficulty", difficultyFilter);
+      if (search.trim()) params.set("search", search.trim());
+      params.set("limit", String(PAGE_SIZE));
+      params.set("offset", String(page * PAGE_SIZE));
+
+      const res = await fetch(`/api/admin/questions?${params.toString()}`);
+      const data = await res.json();
+      setQuestions(data.questions ?? []);
+      setTotalQuestions(Number(data.total ?? 0));
+    } finally {
+      setLoading(false);
+    }
+  }, [
+    subjectId,
+    topicId,
+    questionSetId,
+    questionType,
+    statusFilter,
+    difficultyFilter,
+    search,
+    page,
+  ]);
 
   useEffect(() => {
-    if (!selectedSetId) return;
     let active = true;
-    fetch(`/api/admin/questions?questionSetId=${selectedSetId}`)
+    const params = new URLSearchParams();
+    if (subjectId) params.set("subjectId", subjectId);
+    if (topicId) params.set("topicId", topicId);
+    if (questionSetId) params.set("questionSetId", questionSetId);
+    if (questionType !== "all") params.set("questionType", questionType);
+    if (statusFilter !== "all") params.set("status", statusFilter);
+    if (difficultyFilter !== "all") params.set("difficulty", difficultyFilter);
+    if (search.trim()) params.set("search", search.trim());
+    params.set("limit", String(PAGE_SIZE));
+    params.set("offset", String(page * PAGE_SIZE));
+
+    fetch(`/api/admin/questions?${params.toString()}`)
       .then((r) => r.json())
       .then((data) => {
         if (!active) return;
         setQuestions(data.questions ?? []);
+        setTotalQuestions(Number(data.total ?? 0));
+      })
+      .finally(() => {
+        if (active) setLoading(false);
       });
     return () => {
       active = false;
     };
-  }, [selectedSetId]);
+  }, [
+    subjectId,
+    topicId,
+    questionSetId,
+    questionType,
+    statusFilter,
+    difficultyFilter,
+    search,
+    page,
+  ]);
 
-  async function createSubject(e: React.FormEvent) {
-    e.preventDefault();
-    if (!newSubjectTitle.trim()) return;
-    const res = await fetch("/api/admin/subjects", {
+  async function runBulkAction(
+    action: "move" | "set_difficulty" | "set_marks" | "set_status" | "duplicate" | "delete",
+    extra?: { targetQuestionSetId?: string; difficulty?: string; marks?: number; status?: string }
+  ) {
+    if (selectedIds.size === 0) return;
+    setFeedback(null);
+    const res = await fetch("/api/admin/questions/bulk-action", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        title: newSubjectTitle.trim(),
-        displayOrder: subjects.length + 1,
-        isPublished: true,
+        questionIds: Array.from(selectedIds),
+        action,
+        ...extra,
       }),
     });
+    const data = await res.json();
+    if (!res.ok) {
+      setFeedback({ type: "destructive", text: data.error ?? "Bulk action failed." });
+      return;
+    }
+    setSelectedIds(new Set());
+    setMoveModalOpen(false);
+    setFeedback({
+      type: "success",
+      text: `Updated ${data.affectedCount} question(s).`,
+    });
+    loadQuestions();
+  }
+
+  async function deleteSingleQuestion(id: string) {
+    const res = await fetch(`/api/admin/questions/${id}`, { method: "DELETE" });
     if (res.ok) {
-      const data = await res.json();
-      setNewSubjectTitle("");
-      await loadSubjects();
-      setSelectedSubjectId(data.subject.id);
+      loadQuestions();
     }
   }
 
-  async function createTopic(e: React.FormEvent) {
+  async function createQuickSet(e: React.FormEvent) {
     e.preventDefault();
-    if (!selectedSubjectId || !newTopicTitle.trim()) return;
-    const res = await fetch("/api/admin/topics", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        subjectId: selectedSubjectId,
-        title: newTopicTitle.trim(),
-        displayOrder: topics.length + 1,
-        isPublished: true,
-      }),
-    });
-    if (res.ok) {
-      setNewTopicTitle("");
-      loadTopics(selectedSubjectId);
-    }
-  }
-
-  async function moveTopic(index: number, direction: -1 | 1) {
-    const targetIndex = index + direction;
-    if (targetIndex < 0 || targetIndex >= topics.length) return;
-    const reordered = [...topics];
-    const [moved] = reordered.splice(index, 1);
-    reordered.splice(targetIndex, 0, moved!);
-    setTopics(reordered);
-
-    await fetch("/api/admin/topics/reorder", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        subjectId: selectedSubjectId,
-        orderedTopicIds: reordered.map((t) => t.id),
-      }),
-    });
-    loadTopics(selectedSubjectId);
-  }
-
-  async function createSet(e: React.FormEvent) {
-    e.preventDefault();
-    if (!selectedTopicId || !newSetTitle.trim()) return;
+    if (!topicId || !newSetTitle.trim()) return;
     const res = await fetch("/api/admin/question-sets", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        topicId: selectedTopicId,
+        topicId,
         title: newSetTitle.trim(),
         isActive: true,
         isPublished: true,
       }),
     });
-    if (res.ok) {
+    const data = await res.json();
+    if (res.ok && data.questionSet) {
       setNewSetTitle("");
-      loadSets(selectedTopicId);
+      setQuestionSets((prev) => [...prev, data.questionSet]);
+      setAllSets((prev) => [...prev, data.questionSet]);
+      setQuestionSetId(data.questionSet.id);
     }
   }
 
-  async function deleteQuestion(id: string) {
-    await fetch(`/api/admin/questions/${id}`, { method: "DELETE" });
-    loadQuestions(selectedSetId);
-  }
+  const activeSubject = subjects.find((s) => s.id === subjectId);
+  const activeTopic = topics.find((t) => t.id === topicId);
+  const activeSet = questionSets.find((qs) => qs.id === questionSetId);
+  const totalPages = Math.max(1, Math.ceil(totalQuestions / PAGE_SIZE));
 
-  async function handleBulkImport() {
-    if (!selectedSetId) return;
-    setFeedback(null);
-    try {
-      const parsed = JSON.parse(importJson);
-      const res = await fetch("/api/admin/questions/import", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          questionSetId: selectedSetId,
-          questions: Array.isArray(parsed) ? parsed : parsed.questions,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setFeedback({ type: "destructive", text: data.error ?? "Bulk import failed." });
-        return;
-      }
-      setFeedback({
-        type: "success",
-        text: `Imported ${data.importedCount} question(s) (${data.failedCount} failed).`,
-      });
-      setImportOpen(false);
-      setImportJson("");
-      loadQuestions(selectedSetId);
-    } catch {
-      setFeedback({ type: "destructive", text: "Invalid JSON syntax." });
-    }
-  }
-
-  const activeSubject = subjects.find((s) => s.id === selectedSubjectId);
-  const activeTopic = topics.find((t) => t.id === selectedTopicId);
-  const activeSet = questionSets.find((qs) => qs.id === selectedSetId);
+  const targetSetForCreate = useMemo(
+    () => questionSetId || questionSets[0]?.id || allSets[0]?.id || "",
+    [questionSetId, questionSets, allSets]
+  );
 
   return (
     <div className="space-y-6">
-      <div className="space-y-1">
-        <p className="text-xs font-semibold uppercase tracking-[0.06em] text-primary">Authoring</p>
-        <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-foreground">
-          Curriculum &amp; Question Bank
-        </h1>
-        <p className="text-sm text-muted-foreground">
-          Organize Subjects, Ordered Topics, Question Sets, and server-verified Answer Keys.
-        </p>
+      {/* Studio Header */}
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div className="space-y-1">
+          <p className="text-xs font-semibold uppercase tracking-[0.06em] text-primary">
+            Question Bank Management Studio
+          </p>
+          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-foreground">
+            Central Question Bank
+          </h1>
+          <p className="text-sm text-muted-foreground">
+            Navigate Subject → Topic → Question Set, search globally, edit, or bulk-import questions.
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" asChild>
+            <Link href="/admin/curriculum/subjects">
+              <BookOpen className="h-4 w-4" /> Subjects &amp; Topics
+            </Link>
+          </Button>
+          <Button variant="outline" asChild>
+            <Link href="/admin/curriculum/import-history">
+              <History className="h-4 w-4" /> Import History
+            </Link>
+          </Button>
+          <Button asChild>
+            <Link href="/admin/curriculum/bulk-import">
+              <Upload className="h-4 w-4" /> Bulk Question Import
+            </Link>
+          </Button>
+          <Button
+            variant="outline"
+            disabled={!targetSetForCreate}
+            onClick={() => {
+              setEditingQuestionId(null);
+              setEditorOpen(true);
+            }}
+          >
+            <Plus className="h-4 w-4" /> Add Question
+          </Button>
+        </div>
       </div>
 
-      {/* Active Selection Breadcrumb */}
-      {(activeSubject || activeTopic || activeSet) && (
-        <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-border/80 bg-card px-4 py-2.5 text-xs">
-          <span className="font-semibold uppercase tracking-wider text-muted-foreground mr-1">
-            Selection:
-          </span>
-          {activeSubject && (
-            <span className="font-medium text-foreground">{activeSubject.title}</span>
-          )}
-          {activeTopic && (
-            <>
-              <ChevronRight className="h-3.5 w-3.5 text-muted-foreground" />
-              <span className="font-medium text-foreground">{activeTopic.title}</span>
-            </>
-          )}
-          {activeSet && (
-            <>
-              <ChevronRight className="h-3.5 w-3.5 text-muted-foreground" />
-              <Badge variant="default">{activeSet.title}</Badge>
-            </>
-          )}
-        </div>
-      )}
+      {/* Navigation Breadcrumb */}
+      <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-border/80 bg-card px-4 py-2.5 text-xs">
+        <span className="font-semibold uppercase tracking-wider text-muted-foreground mr-1">
+          Scope:
+        </span>
+        <span className="font-medium text-foreground">
+          {activeSubject ? activeSubject.title : "All Subjects"}
+        </span>
+        {activeTopic && (
+          <>
+            <ChevronRight className="h-3.5 w-3.5 text-muted-foreground" />
+            <span className="font-medium text-foreground">{activeTopic.title}</span>
+          </>
+        )}
+        {activeSet && (
+          <>
+            <ChevronRight className="h-3.5 w-3.5 text-muted-foreground" />
+            <Badge variant="default">{activeSet.title}</Badge>
+          </>
+        )}
+        <span className="ml-auto text-muted-foreground tabular-nums">
+          {totalQuestions} matching question(s)
+        </span>
+      </div>
 
       {feedback && <Alert variant={feedback.type}>{feedback.text}</Alert>}
 
-      <div className="grid gap-5 lg:grid-cols-3">
-        {/* Subjects */}
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">1. Subjects</CardTitle>
-            <CardDescription>Create and select a subject</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            <form onSubmit={createSubject} className="flex gap-2">
-              <Input
-                placeholder="New subject title..."
-                value={newSubjectTitle}
-                onChange={(e) => setNewSubjectTitle(e.target.value)}
-              />
-              <Button type="submit" size="icon" aria-label="Add subject">
-                <Plus className="h-4 w-4" />
-              </Button>
-            </form>
-            <div className="space-y-1.5">
-              {subjects.length === 0 ? (
-                <p className="py-4 text-center text-xs text-muted-foreground">No subjects yet.</p>
-              ) : (
-                subjects.map((s) => (
-                  <button
-                    key={s.id}
-                    type="button"
-                    onClick={() => setSelectedSubjectId(s.id)}
-                    className={cn(
-                      "flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-left text-sm transition-all cursor-pointer",
-                      selectedSubjectId === s.id
-                        ? "border-primary bg-accent font-medium text-foreground shadow-[0_0_0_1px_var(--color-primary)]"
-                        : "border-border/90 hover:bg-secondary/60"
-                    )}
-                  >
-                    <span className="truncate">{s.title}</span>
-                    <Badge variant={s.is_published ? "success" : "outline"} className="shrink-0">
-                      {s.is_published ? "Published" : "Draft"}
-                    </Badge>
-                  </button>
-                ))
-              )}
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* Topics */}
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">2. Ordered Topics</CardTitle>
-            <CardDescription>Order determines sequential unlocking</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            <form onSubmit={createTopic} className="flex gap-2">
-              <Input
-                placeholder="New topic title..."
-                value={newTopicTitle}
-                onChange={(e) => setNewTopicTitle(e.target.value)}
-                disabled={!selectedSubjectId}
-              />
-              <Button type="submit" size="icon" disabled={!selectedSubjectId} aria-label="Add topic">
-                <Plus className="h-4 w-4" />
-              </Button>
-            </form>
-            <div className="space-y-1.5">
-              {topics.length === 0 ? (
-                <p className="py-4 text-center text-xs text-muted-foreground">
-                  {selectedSubjectId ? "No topics in this subject." : "Select a subject first."}
-                </p>
-              ) : (
-                topics.map((t, idx) => (
-                  <div
-                    key={t.id}
-                    className={cn(
-                      "flex items-center justify-between gap-1 rounded-xl border px-2.5 py-2 text-sm transition-all",
-                      selectedTopicId === t.id
-                        ? "border-primary bg-accent shadow-[0_0_0_1px_var(--color-primary)]"
-                        : "border-border/90 hover:bg-secondary/45"
-                    )}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => setSelectedTopicId(t.id)}
-                      className="flex-1 truncate text-left font-medium cursor-pointer"
-                    >
-                      <span className="mr-1.5 text-xs text-muted-foreground tabular-nums">
-                        {idx + 1}.
-                      </span>
-                      {t.title}
-                    </button>
-                    <div className="flex items-center gap-0.5">
-                      <Button
-                        size="icon"
-                        variant="ghost"
-                        className="h-7 w-7"
-                        aria-label={`Move ${t.title} up`}
-                        disabled={idx === 0}
-                        onClick={() => moveTopic(idx, -1)}
-                      >
-                        <ArrowUp className="h-3.5 w-3.5" />
-                      </Button>
-                      <Button
-                        size="icon"
-                        variant="ghost"
-                        className="h-7 w-7"
-                        aria-label={`Move ${t.title} down`}
-                        disabled={idx === topics.length - 1}
-                        onClick={() => moveTopic(idx, 1)}
-                      >
-                        <ArrowDown className="h-3.5 w-3.5" />
-                      </Button>
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* Question Sets */}
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">3. Question Sets</CardTitle>
-            <CardDescription>Active set used for topic assessment</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            <form onSubmit={createSet} className="flex gap-2">
-              <Input
-                placeholder="New question set..."
-                value={newSetTitle}
-                onChange={(e) => setNewSetTitle(e.target.value)}
-                disabled={!selectedTopicId}
-              />
-              <Button type="submit" size="icon" disabled={!selectedTopicId} aria-label="Add question set">
-                <Plus className="h-4 w-4" />
-              </Button>
-            </form>
-            <div className="space-y-1.5">
-              {questionSets.length === 0 ? (
-                <p className="py-4 text-center text-xs text-muted-foreground">
-                  {selectedTopicId ? "No question sets yet." : "Select a topic first."}
-                </p>
-              ) : (
-                questionSets.map((qs) => (
-                  <button
-                    key={qs.id}
-                    type="button"
-                    onClick={() => setSelectedSetId(qs.id)}
-                    className={cn(
-                      "flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-left text-sm transition-all cursor-pointer",
-                      selectedSetId === qs.id
-                        ? "border-primary bg-accent font-medium text-foreground shadow-[0_0_0_1px_var(--color-primary)]"
-                        : "border-border/90 hover:bg-secondary/60"
-                    )}
-                  >
-                    <span className="truncate">{qs.title}</span>
-                    <Badge variant={qs.is_active ? "success" : "outline"} className="shrink-0">
-                      {qs.is_active ? "Active" : "Inactive"}
-                    </Badge>
-                  </button>
-                ))
-              )}
-            </div>
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* Questions in Selected Set */}
+      {/* Search & Filters */}
       <Card>
-        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 border-b border-border/70">
-          <div>
-            <CardTitle className="text-base tabular-nums">
-              4. Questions ({questions.length})
-            </CardTitle>
-            <CardDescription>
-              Author MCQ, short-answer, numerical, KaTeX math, and image-based questions.
-            </CardDescription>
+        <CardContent className="p-4 space-y-3">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="relative sm:col-span-2">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+              <Input
+                placeholder="Search by question wording, ID, subject, or topic..."
+                value={search}
+                onChange={(e) => {
+                  setSearch(e.target.value);
+                  setPage(0);
+                }}
+                className="pl-9"
+              />
+            </div>
+
+            <Select
+              aria-label="Filter by subject"
+              value={subjectId}
+              onChange={(e) => {
+                setSubjectId(e.target.value);
+                setPage(0);
+              }}
+            >
+              <option value="">All Subjects</option>
+              {subjects.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.title}
+                  {s.is_archived ? " (Archived)" : ""}
+                </option>
+              ))}
+            </Select>
+
+            <Select
+              aria-label="Filter by topic"
+              value={topicId}
+              disabled={!subjectId}
+              onChange={(e) => {
+                setTopicId(e.target.value);
+                setPage(0);
+              }}
+            >
+              <option value="">All Topics</option>
+              {topics.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.title}
+                </option>
+              ))}
+            </Select>
           </div>
-          <div className="flex flex-wrap gap-2">
+
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+            <Select
+              aria-label="Filter by question set"
+              value={questionSetId}
+              disabled={!topicId}
+              onChange={(e) => {
+                setQuestionSetId(e.target.value);
+                setPage(0);
+              }}
+            >
+              <option value="">All Question Sets</option>
+              {questionSets.map((qs) => (
+                <option key={qs.id} value={qs.id}>
+                  {qs.title}
+                </option>
+              ))}
+            </Select>
+
+            <Select
+              aria-label="Filter by type"
+              value={questionType}
+              onChange={(e) => {
+                setQuestionType(e.target.value);
+                setPage(0);
+              }}
+            >
+              <option value="all">All Types</option>
+              <option value="mcq">Multiple Choice</option>
+              <option value="short_answer">Short Answer</option>
+              <option value="numerical">Numerical</option>
+              <option value="essay">Long Answer / Essay</option>
+            </Select>
+
+            <Select
+              aria-label="Filter by status"
+              value={statusFilter}
+              onChange={(e) => {
+                setStatusFilter(e.target.value);
+                setPage(0);
+              }}
+            >
+              <option value="all">All Statuses</option>
+              <option value="published">Published</option>
+              <option value="draft">Draft</option>
+              <option value="needs_review">Needs Review</option>
+              <option value="archived">Archived</option>
+            </Select>
+
+            <Select
+              aria-label="Filter by difficulty"
+              value={difficultyFilter}
+              onChange={(e) => {
+                setDifficultyFilter(e.target.value);
+                setPage(0);
+              }}
+            >
+              <option value="all">All Difficulties</option>
+              <option value="easy">Easy</option>
+              <option value="medium">Medium</option>
+              <option value="hard">Hard</option>
+            </Select>
+
             <Button
               variant="outline"
-              disabled={!selectedSetId}
-              onClick={() => setImportOpen(true)}
+              onClick={() => {
+                setSubjectId("");
+                setTopicId("");
+                setQuestionSetId("");
+                setQuestionType("all");
+                setStatusFilter("all");
+                setDifficultyFilter("all");
+                setSearch("");
+                setPage(0);
+              }}
             >
-              <Upload className="h-4 w-4" /> Bulk Import JSON
-            </Button>
-            <Button disabled={!selectedSetId} onClick={() => setEditorOpen(true)}>
-              <Plus className="h-4 w-4" /> New Question
+              Reset Filters
             </Button>
           </div>
-        </CardHeader>
-        <CardContent className="space-y-2.5 pt-4">
-          {!selectedSetId ? (
-            <EmptyState
-              icon={<FileQuestion className="h-5 w-5" />}
-              title="No question set selected"
-              description="Select or create a question set above to author or import questions."
-            />
-          ) : questions.length === 0 ? (
-            <EmptyState
-              icon={<FileQuestion className="h-5 w-5" />}
-              title="No questions in this set yet"
-              description="Add your first question manually or bulk import a JSON array."
-              action={
-                <Button size="sm" onClick={() => setEditorOpen(true)}>
-                  <Plus className="h-3.5 w-3.5" /> New Question
-                </Button>
-              }
-            />
-          ) : (
-            questions.map((q, i) => (
-              <div
-                key={q.id}
-                className="flex items-start justify-between gap-4 rounded-xl border border-border/90 bg-background/40 p-3.5 text-sm transition-colors hover:bg-secondary/35"
-              >
-                <div className="min-w-0 space-y-1.5">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-xs font-semibold text-muted-foreground tabular-nums">
-                      Q{i + 1}
-                    </span>
-                    <Badge variant="outline" className="capitalize">
-                      {q.question_type.replace("_", " ")}
-                    </Badge>
-                    <Badge variant="secondary" className="capitalize">
-                      {q.difficulty}
-                    </Badge>
-                    <Badge variant={q.status === "published" ? "success" : "warning"}>
-                      {q.status}
-                    </Badge>
-                  </div>
-                  <div className="text-foreground line-clamp-2">
-                    <MathText text={q.prompt_markdown} />
-                  </div>
-                </div>
-                <Button
-                  size="icon"
-                  variant="ghost"
-                  aria-label={`Delete question ${i + 1}`}
-                  className="shrink-0 text-muted-foreground hover:text-destructive"
-                  onClick={() => deleteQuestion(q.id)}
-                >
-                  <Trash2 className="h-4 w-4" />
-                </Button>
-              </div>
-            ))
+
+          {topicId && (
+            <form onSubmit={createQuickSet} className="flex flex-wrap gap-2 pt-1 border-t border-border/60">
+              <Input
+                placeholder="New question set title in selected topic..."
+                value={newSetTitle}
+                onChange={(e) => setNewSetTitle(e.target.value)}
+                className="max-w-sm h-9 text-xs"
+              />
+              <Button type="submit" size="sm" variant="outline">
+                <Plus className="h-3.5 w-3.5" /> Create Question Set
+              </Button>
+            </form>
           )}
         </CardContent>
       </Card>
 
-      {selectedSetId && (
-        <QuestionEditorDialog
-          open={editorOpen}
-          onOpenChange={setEditorOpen}
-          endpointUrl="/api/admin/questions"
-          setIdFieldName="questionSetId"
-          targetSetId={selectedSetId}
-          onSaved={() => loadQuestions(selectedSetId)}
-        />
+      {/* Bulk Selection Bar */}
+      {selectedIds.size > 0 && (
+        <Card className="border-primary/40 bg-accent/40">
+          <CardContent className="flex flex-wrap items-center justify-between gap-2 p-3 text-xs">
+            <span className="font-semibold">{selectedIds.size} question(s) selected</span>
+            <div className="flex flex-wrap gap-1.5">
+              <Button size="sm" variant="outline" onClick={() => setMoveModalOpen(true)}>
+                Move Set
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => runBulkAction("set_status", { status: "published" })}
+              >
+                Publish
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => runBulkAction("set_status", { status: "draft" })}
+              >
+                Set Draft
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => runBulkAction("set_status", { status: "archived" })}
+              >
+                Archive
+              </Button>
+              <Button size="sm" variant="outline" onClick={() => runBulkAction("duplicate")}>
+                Duplicate
+              </Button>
+              <Button size="sm" variant="destructive" onClick={() => runBulkAction("delete")}>
+                Delete
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
       )}
 
-      <Dialog open={importOpen} onOpenChange={setImportOpen}>
+      {/* Question List */}
+      <Card>
+        <CardHeader className="pb-3">
+          <div className="flex items-center justify-between">
+            <div>
+              <CardTitle className="text-base">Questions</CardTitle>
+              <CardDescription>
+                Showing page {page + 1} of {totalPages}
+              </CardDescription>
+            </div>
+            {questions.length > 0 && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  if (selectedIds.size === questions.length) {
+                    setSelectedIds(new Set());
+                  } else {
+                    setSelectedIds(new Set(questions.map((q) => q.id)));
+                  }
+                }}
+              >
+                {selectedIds.size === questions.length ? "Deselect Page" : "Select Page"}
+              </Button>
+            )}
+          </div>
+        </CardHeader>
+        <CardContent className="space-y-2.5">
+          {loading ? (
+            <div className="flex items-center justify-center py-14 text-sm text-muted-foreground gap-2">
+              <Loader2 className="h-4 w-4 animate-spin" /> Loading question bank...
+            </div>
+          ) : questions.length === 0 ? (
+            <EmptyState
+              icon={<FileQuestion className="h-6 w-6" />}
+              title="No questions match your filters"
+              description="Use Bulk Question Import to paste 50–150+ questions at once, or add a single question."
+              action={
+                <Button asChild>
+                  <Link href="/admin/curriculum/bulk-import">
+                    <Upload className="h-4 w-4" /> Open Bulk Import
+                  </Link>
+                </Button>
+              }
+            />
+          ) : (
+            questions.map((q) => (
+              <div
+                key={q.id}
+                className="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-border/80 bg-card p-4 transition-colors hover:bg-secondary/20"
+              >
+                <div className="flex items-start gap-3 flex-1 min-w-[260px]">
+                  <input
+                    type="checkbox"
+                    aria-label={`Select question ${q.id}`}
+                    checked={selectedIds.has(q.id)}
+                    onChange={(e) => {
+                      setSelectedIds((prev) => {
+                        const next = new Set(prev);
+                        if (e.target.checked) next.add(q.id);
+                        else next.delete(q.id);
+                        return next;
+                      });
+                    }}
+                    className="mt-1 h-4 w-4 rounded border-border"
+                  />
+                  <div className="space-y-1.5 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Badge variant="outline" className="capitalize">
+                        {q.question_type.replace("_", " ")}
+                      </Badge>
+                      <Badge variant="secondary" className="capitalize">
+                        {q.difficulty}
+                      </Badge>
+                      <Badge variant="outline" className="tabular-nums">
+                        {q.marks ?? 1} mk
+                      </Badge>
+                      <Badge
+                        variant={
+                          q.status === "published"
+                            ? "success"
+                            : q.status === "needs_review"
+                              ? "warning"
+                              : "secondary"
+                        }
+                        className="capitalize"
+                      >
+                        {q.status.replace("_", " ")}
+                      </Badge>
+                      {(q.subject_title || q.topic_title) && (
+                        <span className="text-[11px] text-muted-foreground">
+                          {q.subject_title ?? "Subject"} → {q.topic_title ?? "Topic"}
+                          {q.question_set_title ? ` → ${q.question_set_title}` : ""}
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-sm text-foreground">
+                      <MathText text={q.prompt_markdown} />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      setEditingQuestionId(q.id);
+                      setEditorOpen(true);
+                    }}
+                  >
+                    <Edit3 className="h-3.5 w-3.5" /> Edit
+                  </Button>
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    aria-label="Duplicate question"
+                    onClick={async () => {
+                      await fetch("/api/admin/questions/bulk-action", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ questionIds: [q.id], action: "duplicate" }),
+                      });
+                      loadQuestions();
+                    }}
+                  >
+                    <Copy className="h-3.5 w-3.5" />
+                  </Button>
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    aria-label="Delete or archive question"
+                    onClick={() => deleteSingleQuestion(q.id)}
+                  >
+                    <Trash2 className="h-3.5 w-3.5 text-destructive" />
+                  </Button>
+                </div>
+              </div>
+            ))
+          )}
+
+          {totalPages > 1 && (
+            <div className="flex items-center justify-between pt-3 border-t border-border/60 text-xs">
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={page === 0}
+                onClick={() => setPage((p) => Math.max(0, p - 1))}
+              >
+                Previous
+              </Button>
+              <span className="text-muted-foreground tabular-nums">
+                Page {page + 1} of {totalPages}
+              </span>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={page + 1 >= totalPages}
+                onClick={() => setPage((p) => p + 1)}
+              >
+                Next
+              </Button>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* Move to Question Set Modal */}
+      <Dialog open={moveModalOpen} onOpenChange={setMoveModalOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Bulk Import Questions (JSON)</DialogTitle>
+            <DialogTitle>Move Selected Questions</DialogTitle>
             <DialogDescription>
-              Paste an array of question objects matching the question schema.
+              Choose the destination Question Set for {selectedIds.size} selected question(s).
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
-            <Textarea
-              className="min-h-50 font-mono text-xs"
-              placeholder='[{"questionType":"short_answer","promptMarkdown":"Capital of France?","status":"published","shortAnswers":{"expected":"Paris","alternatives":[]}}]'
-              value={importJson}
-              onChange={(e) => setImportJson(e.target.value)}
-            />
+            <Select
+              value={moveTargetSetId}
+              onChange={(e) => setMoveTargetSetId(e.target.value)}
+            >
+              <option value="">Select destination set...</option>
+              {allSets.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.title}
+                </option>
+              ))}
+            </Select>
             <div className="flex justify-end gap-2">
-              <Button variant="outline" onClick={() => setImportOpen(false)}>
+              <Button variant="outline" onClick={() => setMoveModalOpen(false)}>
                 Cancel
               </Button>
-              <Button onClick={handleBulkImport}>Import Questions</Button>
+              <Button
+                disabled={!moveTargetSetId}
+                onClick={() =>
+                  runBulkAction("move", { targetQuestionSetId: moveTargetSetId })
+                }
+              >
+                Move Questions
+              </Button>
             </div>
           </div>
         </DialogContent>
       </Dialog>
+
+      <QuestionEditorDialog
+        open={editorOpen}
+        onOpenChange={setEditorOpen}
+        endpointUrl="/api/admin/questions"
+        setIdFieldName="questionSetId"
+        targetSetId={targetSetForCreate}
+        questionId={editingQuestionId}
+        onSaved={loadQuestions}
+      />
     </div>
   );
 }

@@ -12,9 +12,12 @@ export interface FirestoreProfileDoc {
 export interface FirestoreSubjectDoc {
   title?: string;
   slug?: string;
+  subject_code?: string;
+  icon?: string | null;
   description?: string;
   display_order?: number;
   is_published?: boolean;
+  is_archived?: boolean;
   created_at?: string;
   updated_at?: string;
 }
@@ -25,6 +28,7 @@ export interface FirestoreTopicDoc {
   description?: string;
   display_order?: number;
   is_published?: boolean;
+  is_archived?: boolean;
   mastery_threshold?: number;
   created_at?: string;
   updated_at?: string;
@@ -36,6 +40,7 @@ export interface FirestoreQuestionSetDoc {
   description?: string;
   is_active?: boolean;
   is_published?: boolean;
+  is_archived?: boolean;
   created_at?: string;
   updated_at?: string;
 }
@@ -43,11 +48,24 @@ export interface FirestoreQuestionSetDoc {
 export interface FirestoreQuestionDoc {
   question_set_id?: string;
   practice_question_set_id?: string;
+  subject_id?: string;
+  topic_id?: string;
   question_type?: string;
   prompt_markdown?: string;
   difficulty?: string;
+  marks?: number;
   display_order?: number;
   status?: string;
+  explanation_private?: string | null;
+  import_batch_id?: string | null;
+  essay_config?: {
+    expected_answer?: string | null;
+    marking_guide?: string | null;
+    rubric?: string | null;
+    min_words?: number | null;
+    max_words?: number | null;
+    requires_manual_grading?: boolean;
+  } | null;
   created_at?: string;
   updated_at?: string;
 }

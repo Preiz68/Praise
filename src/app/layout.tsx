@@ -4,14 +4,14 @@ import { PwaRegistrar } from "@/components/pwa/PwaRegistrar";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "MasteryGate | Student Accountability & Learning Platform",
+  title: "Praevail | Student Accountability & Competitive Learning",
   description:
     "Structured curriculum assessments with 90% latest-attempt mastery verification, permanent topic unlocking, analytics, and isolated practice.",
   manifest: "/manifest.webmanifest",
   appleWebApp: {
     capable: true,
     statusBarStyle: "default",
-    title: "MasteryGate",
+    title: "Praevail",
   },
   icons: {
     icon: [
