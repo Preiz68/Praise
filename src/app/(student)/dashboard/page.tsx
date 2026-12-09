@@ -8,6 +8,7 @@ import { AcademicOverviewCard } from "@/components/student/dashboard/AcademicOve
 import { CompetitiveOverviewCard } from "@/components/student/dashboard/CompetitiveOverviewCard";
 import { PerformancePreviewCard } from "@/components/student/dashboard/PerformancePreviewCard";
 import { RecentActivityCard } from "@/components/student/dashboard/RecentActivityCard";
+import { DashboardFocusRefresher } from "@/components/student/dashboard/DashboardFocusRefresher";
 import {
   computeShortTermTrend,
   resolveContinueLearningTarget,
@@ -36,6 +37,7 @@ export default async function StudentDashboardPage() {
 
   return (
     <div className="space-y-3.5 sm:space-y-4 lg:space-y-5">
+      <DashboardFocusRefresher />
       <DashboardHeader
         fullName={auth.ctx.profile.full_name}
         streakDays={overview.currentStreakDays}

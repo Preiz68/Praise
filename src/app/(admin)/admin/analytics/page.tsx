@@ -9,6 +9,8 @@ import { Progress } from "@/components/ui/progress";
 import { EmptyState } from "@/components/ui/empty-state";
 import { formatPercent } from "@/lib/utils/format";
 
+export const dynamic = "force-dynamic";
+
 export default async function AdminAnalyticsPage() {
   const auth = await requireAdmin();
   if (auth.errorResponse) return null;

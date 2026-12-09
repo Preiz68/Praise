@@ -16,6 +16,7 @@ export async function apiFetch<T>(input: string, init?: RequestInit): Promise<T>
   let res: Response;
   try {
     res = await fetch(input, {
+      cache: init?.cache ?? "no-store",
       ...init,
       headers: {
         ...(init?.body && !(init.body instanceof FormData)

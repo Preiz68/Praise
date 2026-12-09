@@ -140,10 +140,53 @@ export interface AdminStudentDetailDTO {
   }[];
 }
 
+export interface AdminOverviewDTO {
+  kpis: {
+    totalStudents: number;
+    activeStudents: number;
+    totalSubjects: number;
+    totalTopics: number;
+    totalQuestions: number;
+    totalCompletedAttempts: number;
+    overallPerformance: number | null;
+  };
+  strugglingTopics: {
+    topicId: string;
+    title: string;
+    subjectTitle: string;
+    studentCount: number;
+    averageLatestScore: number;
+    passRate: number;
+  }[];
+  inactiveStudents: {
+    id: string;
+    full_name: string;
+    email: string;
+    is_active: boolean;
+    last_active_at: string | null;
+  }[];
+  recentAttempts: {
+    id: string;
+    score_percentage: number;
+    is_qualified: boolean;
+    active_duration_seconds: number;
+    profiles: { full_name?: string } | null;
+    topics: { title?: string } | null;
+  }[];
+  recentUnlocks: {
+    id: string;
+    unlock_source: string;
+    unlocked_at: string;
+    profiles: { full_name?: string } | null;
+    topics: { title?: string } | null;
+  }[];
+}
+
 // ─── Query Keys ─────────────────────────────────────────────────────────────
 
 export const adminQueryKeys = {
   all: ["admin"] as const,
+  overview: ["admin", "overview"] as const,
   subjects: (includeStats = false) =>
     ["admin", "subjects", { includeStats }] as const,
   topics: (subjectId: string) => ["admin", "topics", subjectId] as const,
@@ -162,6 +205,18 @@ export const adminQueryKeys = {
   studentsPrefix: ["admin", "students"] as const,
   studentDetail: (id: string) => ["admin", "student", id] as const,
 };
+
+export function useAdminOverviewQuery(initialData?: AdminOverviewDTO) {
+  return useQuery({
+    queryKey: adminQueryKeys.overview,
+    queryFn: () => apiFetch<AdminOverviewDTO>("/api/admin/overview"),
+    initialData,
+    staleTime: 0,
+    refetchOnMount: "always",
+    refetchOnWindowFocus: "always",
+    refetchInterval: 10_000,
+  });
+}
 
 // ─── Subjects, Topics & Question Sets ───────────────────────────────────────
 
@@ -621,9 +676,42 @@ export function useToggleStudentStatusMutation() {
     },
     onSettled: (_data, _err, vars) => {
       queryClient.invalidateQueries({ queryKey: adminQueryKeys.studentsPrefix });
+      queryClient.invalidateQueries({ queryKey: adminQueryKeys.overview });
       queryClient.invalidateQueries({
         queryKey: adminQueryKeys.studentDetail(vars.studentId),
       });
+    },
+  });
+}
+
+export function useDeleteStudentMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (studentId: string) =>
+      apiFetch<{ ok: boolean; deletedRecords: number }>(
+        `/api/admin/students/${studentId}`,
+        { method: "DELETE" }
+      ),
+    onSuccess: (_data, studentId) => {
+      queryClient.invalidateQueries({ queryKey: adminQueryKeys.studentsPrefix });
+      queryClient.invalidateQueries({ queryKey: adminQueryKeys.overview });
+      queryClient.removeQueries({ queryKey: adminQueryKeys.studentDetail(studentId) });
+    },
+  });
+}
+
+export function useCleanupOrphansMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      apiFetch<{
+        deletedCount: number;
+        orphanedUserIds: string[];
+        collectionsCleaned: string[];
+        errors: string[];
+      }>("/api/admin/cleanup", { method: "POST" }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: adminQueryKeys.all });
     },
   });
 }

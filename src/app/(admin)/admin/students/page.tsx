@@ -1,12 +1,23 @@
 "use client";
 
 import React, { useState } from "react";
-import { Search, Eye, ShieldCheck, UserCheck, UserX, Users, Loader2 } from "lucide-react";
+import {
+  Search,
+  Eye,
+  ShieldCheck,
+  UserCheck,
+  UserX,
+  Users,
+  Loader2,
+  Trash2,
+  RefreshCw,
+} from "lucide-react";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Alert } from "@/components/ui/alert";
 import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState } from "@/components/ui/empty-state";
 import {
@@ -20,6 +31,7 @@ import { formatDuration, formatPercent } from "@/lib/utils/format";
 import {
   useAdminStudentDetailQuery,
   useAdminStudentsQuery,
+  useDeleteStudentMutation,
   useToggleStudentStatusMutation,
   type AdminStudentRowDTO,
 } from "@/hooks/queries/useAdminQueries";
@@ -39,16 +51,20 @@ export default function AdminStudentsPage() {
   const [togglingId, setTogglingId] = useState<string | null>(null);
   const [selectedStudentId, setSelectedStudentId] = useState<string | null>(null);
   const [detailOpen, setDetailOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<StudentRow | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const studentsQuery = useAdminStudentsQuery(query, statusFilter);
   const detailQuery = useAdminStudentDetailQuery(selectedStudentId, detailOpen);
   const toggleMutation = useToggleStudentStatusMutation();
+  const deleteMutation = useDeleteStudentMutation();
 
   const students = studentsQuery.data?.students ?? [];
   const loading = studentsQuery.isLoading;
   const selectedDetail = detailQuery.data ?? null;
 
   async function toggleStatus(student: StudentRow) {
+    setActionError(null);
     setTogglingId(student.id);
     try {
       await toggleMutation.mutateAsync({
@@ -56,8 +72,25 @@ export default function AdminStudentsPage() {
         isActive: !student.is_active,
         reason: student.is_active ? "Admin deactivated account" : "Admin reactivated account",
       });
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Failed to update student status");
     } finally {
       setTogglingId(null);
+    }
+  }
+
+  async function confirmDeleteStudent() {
+    if (!deleteTarget) return;
+    setActionError(null);
+    try {
+      await deleteMutation.mutateAsync(deleteTarget.id);
+      if (selectedStudentId === deleteTarget.id) {
+        setDetailOpen(false);
+        setSelectedStudentId(null);
+      }
+      setDeleteTarget(null);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Failed to delete student");
     }
   }
 
@@ -68,15 +101,27 @@ export default function AdminStudentsPage() {
 
   return (
     <div className="space-y-6">
-      <div className="space-y-1">
-        <p className="text-xs font-semibold uppercase tracking-[0.06em] text-primary">Directory</p>
-        <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-foreground">
-          Student Management
-        </h1>
-        <p className="text-sm text-muted-foreground">
-          Monitor profiles, topic mastery, active study time, and account activation.
-        </p>
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div className="space-y-1">
+          <p className="text-xs font-semibold uppercase tracking-[0.06em] text-primary">Directory</p>
+          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-foreground">
+            Student Management
+          </h1>
+          <p className="text-sm text-muted-foreground">
+            Monitor profiles, topic mastery, active study time, and account activation.
+          </p>
+        </div>
+        <Button
+          variant="outline"
+          onClick={() => studentsQuery.refetch()}
+          disabled={studentsQuery.isFetching}
+        >
+          <RefreshCw className={`h-4 w-4 ${studentsQuery.isFetching ? "animate-spin" : ""}`} />
+          {studentsQuery.isFetching ? "Syncing..." : "Refresh"}
+        </Button>
       </div>
+
+      {actionError && <Alert variant="destructive">{actionError}</Alert>}
 
       <Card>
         <CardHeader className="border-b border-border/70">
@@ -178,6 +223,16 @@ export default function AdminStudentsPage() {
                           )}
                           {s.is_active ? "Deactivate" : "Activate"}
                         </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="text-destructive hover:text-destructive"
+                          disabled={deleteMutation.isPending}
+                          onClick={() => setDeleteTarget(s)}
+                          aria-label={`Delete ${s.full_name}`}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </Button>
                       </td>
                     </tr>
                   ))}
@@ -278,6 +333,37 @@ export default function AdminStudentsPage() {
               </div>
             </>
           )}
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={Boolean(deleteTarget)} onOpenChange={(open) => !open && setDeleteTarget(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Delete Student Account</DialogTitle>
+            <DialogDescription>
+              This permanently removes{" "}
+              <span className="font-semibold text-foreground">{deleteTarget?.full_name}</span> (
+              {deleteTarget?.email}) and clears all connected assessment attempts, history,
+              unlocks, activity, and arena records.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button
+              variant="outline"
+              onClick={() => setDeleteTarget(null)}
+              disabled={deleteMutation.isPending}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={confirmDeleteStudent}
+              disabled={deleteMutation.isPending}
+            >
+              {deleteMutation.isPending && <Loader2 className="h-4 w-4 animate-spin" />}
+              Delete Student
+            </Button>
+          </div>
         </DialogContent>
       </Dialog>
     </div>
