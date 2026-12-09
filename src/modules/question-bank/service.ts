@@ -5,6 +5,7 @@ import {
   sanitizedQuestionOutputSchema,
 } from "@/lib/validation/schemas";
 import { Errors } from "@/lib/http/errors";
+import { shuffleMcqOptions } from "@/lib/utils/shuffle";
 import { buildShortAnswerFirestoreRows } from "@/modules/answer-verification/migration";
 import {
   getDifficultyTimingsConfig,
@@ -20,7 +21,8 @@ export type QuestionInput = z.input<typeof questionInputSchema>;
  * and private explanations via strict Zod DTO projection.
  */
 export async function fetchSanitizedQuestionsByIds(
-  orderedQuestionIds: string[]
+  orderedQuestionIds: string[],
+  options?: { shuffleOptionsSeedPrefix?: string }
 ): Promise<SanitizedQuestionDTO[]> {
   if (orderedQuestionIds.length === 0) return [];
 
@@ -98,7 +100,10 @@ export async function fetchSanitizedQuestionsByIds(
     const q = questionMap.get(id);
     if (!q) continue;
 
-    const opts = (optionsByQ.get(id) ?? []).sort((a, b) => a.display_order - b.display_order);
+    const sortedOpts = (optionsByQ.get(id) ?? []).sort((a, b) => a.display_order - b.display_order);
+    const opts = options?.shuffleOptionsSeedPrefix
+      ? shuffleMcqOptions(sortedOpts, `${options.shuffleOptionsSeedPrefix}:${id}`)
+      : sortedOpts;
     const resolvedTiming = resolveQuestionTiming({
       difficulty: (q.difficulty as QuestionDifficulty) ?? "medium",
       timeOverrideSeconds: q.time_override_seconds ?? null,

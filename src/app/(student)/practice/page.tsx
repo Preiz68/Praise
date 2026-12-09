@@ -68,7 +68,7 @@ export default function PracticePage() {
   const [selectedSubjectId, setSelectedSubjectId] = useState("");
   const effectiveSubjectId = selectedSubjectId || subjects[0]?.id || "";
   const [selectedTopicId, setSelectedTopicId] = useState("");
-  const [questionCount, setQuestionCount] = useState(5);
+  const [questionCount, setQuestionCount] = useState(30);
 
   const [session, setSession] = useState<PracticeSession | null>(null);
   const [currentIndex, setCurrentIndex] = useState(0);
@@ -119,6 +119,11 @@ export default function PracticePage() {
 
   async function handleStartPractice() {
     if (!effectiveSubjectId) return;
+    const count = Math.trunc(questionCount);
+    if (!Number.isFinite(count) || count < 30 || count > 100) {
+      setError("Please select between 30 and 100 questions.");
+      return;
+    }
     setStarting(true);
     setError(null);
     try {
@@ -127,7 +132,7 @@ export default function PracticePage() {
         body: JSON.stringify({
           subjectId: effectiveSubjectId,
           topicId: selectedTopicId || null,
-          questionCount,
+          questionCount: count,
         }),
       });
       setSession(data);
@@ -291,18 +296,39 @@ export default function PracticePage() {
                     </select>
                   </div>
 
-                  <div className="space-y-1.5">
-                    <Label htmlFor="practice-count">Questions</Label>
-                    <select
-                      id="practice-count"
-                      className="h-10 w-full rounded-lg border border-input bg-card px-3 text-sm"
-                      value={questionCount}
-                      onChange={(e) => setQuestionCount(Number(e.target.value))}
-                    >
-                      <option value={5}>5 randomized questions</option>
-                      <option value={10}>10 randomized questions</option>
-                      <option value={15}>15 randomized questions</option>
-                    </select>
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <Label htmlFor="practice-count">Questions (30 – 100)</Label>
+                      <span className="text-xs text-muted-foreground tabular-nums">
+                        Min 30 · Max 100
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        id="practice-count"
+                        type="number"
+                        min={30}
+                        max={100}
+                        step={1}
+                        className="h-10 w-28 rounded-lg border border-input bg-card px-3 text-sm tabular-nums"
+                        value={questionCount}
+                        onChange={(e) => setQuestionCount(Number(e.target.value))}
+                      />
+                      <div className="flex flex-wrap gap-1.5">
+                        {[30, 50, 75, 100].map((preset) => (
+                          <Button
+                            key={preset}
+                            type="button"
+                            size="sm"
+                            variant={questionCount === preset ? "default" : "outline"}
+                            onClick={() => setQuestionCount(preset)}
+                            className="tabular-nums"
+                          >
+                            {preset}
+                          </Button>
+                        ))}
+                      </div>
+                    </div>
                   </div>
 
                   <Button

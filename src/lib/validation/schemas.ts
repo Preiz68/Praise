@@ -186,7 +186,7 @@ export const heartbeatSchema = z.object({
 export const startPracticeSchema = z.object({
   subjectId: uuidSchema,
   topicId: uuidSchema.optional().nullable(),
-  questionCount: z.number().int().min(1).max(30).default(10),
+  questionCount: z.number().int().min(30).max(100).default(30),
 });
 
 export const adminUnlockOverrideSchema = z.object({

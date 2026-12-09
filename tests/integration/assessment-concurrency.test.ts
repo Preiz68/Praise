@@ -193,7 +193,7 @@ describe("Production Assessment Engine — Concurrency, Security & Mastery Invar
 
     for (let i = 0; i < attempt2.questions.length; i++) {
       const q = attempt2.questions[i]!;
-      const val = i < 5 ? String((i + 1) * 2) : "999999";
+      const val = i < 5 ? String(q.display_order * 2) : "999999";
       await submitAssessmentAnswer({
         studentId: "student-mastery",
         attemptId: attempt2.attemptId,

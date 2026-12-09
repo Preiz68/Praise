@@ -8,6 +8,7 @@ import {
   uuidSchema,
 } from "@/lib/validation/schemas";
 import { getStudentDashboardAnalytics } from "@/modules/performance-analytics/service";
+import { purgeUserConnectedData } from "@/modules/users/cleanup";
 
 export async function GET(
   _request: NextRequest,
@@ -162,4 +163,57 @@ export async function PATCH(
   });
 
   return NextResponse.json({ ok: true });
+}
+
+export async function DELETE(
+  _request: NextRequest,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  const auth = await requireAdmin();
+  if (auth.errorResponse) return auth.errorResponse;
+
+  const { id } = await params;
+  if (!uuidSchema.safeParse(id).success) {
+    return NextResponse.json({ error: "Invalid student ID" }, { status: 400 });
+  }
+  if (id === auth.ctx.userId) {
+    return NextResponse.json({ error: "Cannot delete your own admin account" }, { status: 400 });
+  }
+
+  const db = getAdminDb();
+  const ref = db.collection("profiles").doc(id);
+  const snap = await ref.get();
+  if (snap.exists && snap.data()?.role !== "student") {
+    return NextResponse.json({ error: "Only student accounts can be deleted here" }, { status: 403 });
+  }
+
+  // Delete Firebase Auth user if still present (ignore user-not-found)
+  await getAdminAuth()
+    .deleteUser(id)
+    .catch((err: { code?: string }) => {
+      if (err?.code !== "auth/user-not-found") throw err;
+    });
+
+  if (snap.exists) {
+    await ref.delete();
+  }
+
+  const cleanup = await purgeUserConnectedData([id]);
+
+  await logAdminAudit({
+    adminId: auth.ctx.userId,
+    action: "student.delete",
+    targetType: "profile",
+    targetId: id,
+    details: {
+      email: snap.data()?.email ?? null,
+      purgedRecords: cleanup.deletedCount,
+    },
+  });
+
+  return NextResponse.json({
+    ok: true,
+    deletedRecords: cleanup.deletedCount,
+    errors: cleanup.errors,
+  });
 }

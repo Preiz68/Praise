@@ -2,6 +2,9 @@ import { NextResponse, type NextRequest } from "next/server";
 import { requireAdmin } from "@/modules/auth/server";
 import { getAdminDb } from "@/lib/firebase/admin";
 import { mapSnapDocs } from "@/lib/firebase/firestore-helpers";
+import { cleanupOrphanedUserData } from "@/modules/users/cleanup";
+
+export const dynamic = "force-dynamic";
 
 export async function GET(request: NextRequest) {
   const auth = await requireAdmin();
@@ -13,15 +16,25 @@ export async function GET(request: NextRequest) {
   const pageSize = Math.min(50, Math.max(5, Number(request.nextUrl.searchParams.get("pageSize") ?? 20)));
 
   const db = getAdminDb();
-  const [studentsSnap, progressSnap, activitySnap] = await Promise.all([
-    db.collection("profiles").where("role", "==", "student").get(),
+  const [allProfilesSnap, progressSnap, activitySnap] = await Promise.all([
+    db.collection("profiles").get(),
     db.collection("student_topic_progress").get(),
     db.collection("activity_sessions").get(),
   ]);
 
-  let students = mapSnapDocs(studentsSnap.docs).sort((a, b) =>
-    String(b.created_at ?? "").localeCompare(String(a.created_at ?? ""))
-  );
+  const existingProfileIds = new Set(allProfilesSnap.docs.map((d) => d.id));
+  const hasOrphans =
+    progressSnap.docs.some((d) => !existingProfileIds.has(String(d.data().student_id ?? ""))) ||
+    activitySnap.docs.some((d) => !existingProfileIds.has(String(d.data().student_id ?? "")));
+
+  await cleanupOrphanedUserData({
+    force: hasOrphans,
+    existingProfileIds,
+  }).catch(() => {});
+
+  let students = mapSnapDocs(
+    allProfilesSnap.docs.filter((d) => d.data().role === "student")
+  ).sort((a, b) => String(b.created_at ?? "").localeCompare(String(a.created_at ?? "")));
 
   if (statusFilter === "active") {
     students = students.filter((s) => Boolean(s.is_active));
@@ -69,10 +82,17 @@ export async function GET(request: NextRequest) {
     };
   });
 
-  return NextResponse.json({
-    students: enriched,
-    totalCount,
-    page,
-    pageSize,
-  });
+  return NextResponse.json(
+    {
+      students: enriched,
+      totalCount,
+      page,
+      pageSize,
+    },
+    {
+      headers: {
+        "Cache-Control": "no-store, no-cache, must-revalidate",
+      },
+    }
+  );
 }

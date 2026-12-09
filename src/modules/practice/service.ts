@@ -8,10 +8,12 @@ import {
 import { calculatePercentage } from "@/modules/scoring-engine";
 import { sanitizedQuestionOutputSchema } from "@/lib/validation/schemas";
 import { DomainError, Errors } from "@/lib/http/errors";
+import { shuffleArray, shuffleMcqOptions } from "@/lib/utils/shuffle";
 import type { SanitizedQuestionDTO, SubmittedAnswerPayload } from "@/types/domain";
 
 export async function fetchSanitizedPracticeQuestions(
-  orderedIds: string[]
+  orderedIds: string[],
+  attemptId?: string
 ): Promise<SanitizedQuestionDTO[]> {
   if (orderedIds.length === 0) return [];
   const db = getAdminDb();
@@ -71,7 +73,8 @@ export async function fetchSanitizedPracticeQuestions(
   orderedIds.forEach((id, idx) => {
     const q = qMap.get(id);
     if (!q) return;
-    const opts = (optsMap.get(id) ?? []).sort((a, b) => a.display_order - b.display_order);
+    const sortedOpts = (optsMap.get(id) ?? []).sort((a, b) => a.display_order - b.display_order);
+    const opts = shuffleMcqOptions(sortedOpts, attemptId ? `${attemptId}:${id}` : undefined);
     result.push(
       sanitizedQuestionOutputSchema.parse({
         id: q.id,
@@ -133,11 +136,8 @@ export async function startPracticeAttempt(params: {
     throw Errors.unprocessable("No published practice questions available.");
   }
 
-  for (let i = ids.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [ids[i], ids[j]] = [ids[j]!, ids[i]!];
-  }
-  const selectedIds = ids.slice(0, Math.min(params.questionCount, ids.length));
+  const shuffledIds = shuffleArray(ids);
+  const selectedIds = shuffledIds.slice(0, Math.min(params.questionCount, shuffledIds.length));
 
   const now = new Date().toISOString();
   const attemptRef = db.collection("practice_attempts").doc();
@@ -160,7 +160,7 @@ export async function startPracticeAttempt(params: {
     created_at: now,
   });
 
-  const questions = await fetchSanitizedPracticeQuestions(selectedIds);
+  const questions = await fetchSanitizedPracticeQuestions(selectedIds, attemptRef.id);
 
   return {
     attemptId: attemptRef.id,

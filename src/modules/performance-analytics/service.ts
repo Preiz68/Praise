@@ -1,6 +1,7 @@
 import { getAdminDb } from "@/lib/firebase/admin";
 import { fetchDocsByIds, mapQueryDocs } from "@/lib/firebase/firestore-helpers";
 import { getStudentCurriculumWithProgress } from "@/modules/assessment-engine/service";
+import { cleanupOrphanedUserData } from "@/modules/users/cleanup";
 import type { FirestoreAttemptDoc, FirestoreUnlockDoc } from "@/types/firestore";
 
 function computeStreakDays(dates: string[]): number {
@@ -208,7 +209,7 @@ export async function getAdminOverviewAnalytics() {
   const db = getAdminDb();
 
   const [
-    studentsSnap,
+    allProfilesSnap,
     subjectsSnap,
     topicsSnap,
     questionsSnap,
@@ -216,7 +217,7 @@ export async function getAdminOverviewAnalytics() {
     topicProgressSnap,
     unlocksSnap,
   ] = await Promise.all([
-    db.collection("profiles").where("role", "==", "student").get(),
+    db.collection("profiles").get(),
     db.collection("subjects").get(),
     db.collection("topics").get(),
     db.collection("questions").get(),
@@ -225,15 +226,30 @@ export async function getAdminOverviewAnalytics() {
     db.collection("permanent_topic_unlocks").get(),
   ]);
 
-  const students = studentsSnap.docs.map((d) => ({
-    id: d.id,
-    full_name: String(d.data().full_name ?? ""),
-    email: String(d.data().email ?? ""),
-    is_active: Boolean(d.data().is_active),
-    last_active_at: (d.data().last_active_at as string | null) ?? null,
-  }));
+  const existingProfileIds = new Set(allProfilesSnap.docs.map((d) => d.id));
+  const students = allProfilesSnap.docs
+    .filter((d) => d.data().role === "student")
+    .map((d) => ({
+      id: d.id,
+      full_name: String(d.data().full_name ?? ""),
+      email: String(d.data().email ?? ""),
+      is_active: Boolean(d.data().is_active),
+      last_active_at: (d.data().last_active_at as string | null) ?? null,
+    }));
 
   const studentMap = new Map(students.map((s) => [s.id, s]));
+
+  // Detect any orphaned attempts, progress, or unlocks belonging to deleted users
+  const hasOrphans =
+    attemptsSnap.docs.some((d) => !existingProfileIds.has(String(d.data().student_id ?? ""))) ||
+    topicProgressSnap.docs.some((d) => !existingProfileIds.has(String(d.data().student_id ?? ""))) ||
+    unlocksSnap.docs.some((d) => !existingProfileIds.has(String(d.data().student_id ?? "")));
+
+  await cleanupOrphanedUserData({
+    force: hasOrphans,
+    existingProfileIds,
+  }).catch(() => {});
+
   const subjectMap = new Map(
     subjectsSnap.docs.map((s) => [s.id, { title: String(s.data().title ?? "") }])
   );
@@ -254,6 +270,7 @@ export async function getAdminOverviewAnalytics() {
   );
 
   const completedAttempts = mapQueryDocs<FirestoreAttemptDoc>(attemptsSnap)
+    .filter((a) => studentMap.has(String(a.student_id ?? "")))
     .sort((a, b) => String(b.completed_at ?? "").localeCompare(String(a.completed_at ?? "")));
 
   const overallPerformance =
@@ -271,6 +288,7 @@ export async function getAdminOverviewAnalytics() {
   >();
   for (const doc of topicProgressSnap.docs) {
     const row = doc.data();
+    if (!studentMap.has(String(row.student_id ?? ""))) continue;
     if (row.latest_score === null || row.latest_score === undefined) continue;
     const tid = String(row.topic_id);
     const tInfo = topicMap.get(tid);
@@ -308,6 +326,7 @@ export async function getAdminOverviewAnalytics() {
   }));
 
   const recentUnlocks = mapQueryDocs<FirestoreUnlockDoc>(unlocksSnap)
+    .filter((u) => studentMap.has(String(u.student_id ?? "")))
     .sort((a, b) => String(b.unlocked_at ?? "").localeCompare(String(a.unlocked_at ?? "")))
     .slice(0, 25)
     .map((u) => ({

@@ -2,6 +2,9 @@ import { NextResponse, type NextRequest } from "next/server";
 import { requireAdmin, logAdminAudit } from "@/modules/auth/server";
 import { getAdminDb } from "@/lib/firebase/admin";
 import { toCsv } from "@/lib/utils/csv";
+import { cleanupOrphanedUserData } from "@/modules/users/cleanup";
+
+export const dynamic = "force-dynamic";
 
 export async function GET(request: NextRequest) {
   const auth = await requireAdmin();
@@ -25,8 +28,12 @@ export async function GET(request: NextRequest) {
 
   if (reportType === "unlocks") {
     const unlocksSnap = await db.collection("permanent_topic_unlocks").get();
-    const sorted = unlocksSnap.docs
-      .map((d) => d.data())
+    const allUnlocks = unlocksSnap.docs.map((d) => d.data());
+    const hasOrphans = allUnlocks.some((r) => !studentMap.has(String(r.student_id)));
+    if (hasOrphans) await cleanupOrphanedUserData({ force: true }).catch(() => {});
+
+    const sorted = allUnlocks
+      .filter((r) => studentMap.has(String(r.student_id)))
       .sort((a, b) => String(b.unlocked_at ?? "").localeCompare(String(a.unlocked_at ?? "")))
       .slice(0, 5000);
 
@@ -90,8 +97,12 @@ export async function GET(request: NextRequest) {
       .where("status", "==", "completed")
       .get();
 
-    const sorted = attemptsSnap.docs
-      .map((d) => d.data())
+    const allAttempts = attemptsSnap.docs.map((d) => d.data());
+    const hasOrphans = allAttempts.some((a) => !studentMap.has(String(a.student_id)));
+    if (hasOrphans) await cleanupOrphanedUserData({ force: true }).catch(() => {});
+
+    const sorted = allAttempts
+      .filter((a) => studentMap.has(String(a.student_id)))
       .sort((a, b) => String(b.completed_at ?? "").localeCompare(String(a.completed_at ?? "")))
       .slice(0, 5000);
 

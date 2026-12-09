@@ -8,6 +8,7 @@ import { fetchSanitizedQuestionsByIds } from "@/modules/question-bank/service";
 import { calculatePercentage } from "@/modules/scoring-engine";
 import { resolveTopicState } from "@/modules/progression-engine";
 import { DomainError, Errors } from "@/lib/http/errors";
+import { shuffleArray } from "@/lib/utils/shuffle";
 import {
   computeTotalAssessmentSeconds,
   DEFAULT_DIFFICULTY_TIMINGS,
@@ -216,18 +217,15 @@ export async function startOrResumeTopicAssessment(studentId: string, topicId: s
       .sort((a, b) => a.display_order - b.display_order || a.created_at.localeCompare(b.created_at))
       .map((q) => q.id);
 
-    if (topicData.assessment_config?.shuffle_questions) {
-      orderedQIds = [...orderedQIds];
-      for (let i = orderedQIds.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [orderedQIds[i], orderedQIds[j]] = [orderedQIds[j]!, orderedQIds[i]!];
-      }
-    }
-
     let maxAttemptNum = 0;
     for (const d of allAttemptsSnap.docs) {
       const n = Number(d.data().attempt_number ?? 0);
       if (n > maxAttemptNum) maxAttemptNum = n;
+    }
+
+    const isRetake = maxAttemptNum >= 1;
+    if (isRetake || topicData.assessment_config?.shuffle_questions) {
+      orderedQIds = shuffleArray(orderedQIds);
     }
 
     if (!unlockSnap.exists && isFirstTopic) {
@@ -324,7 +322,10 @@ export async function startOrResumeTopicAssessment(studentId: string, topicId: s
   });
 
   const [questions, responsesSnap] = await Promise.all([
-    fetchSanitizedQuestionsByIds(txResult.questionSnapshot),
+    fetchSanitizedQuestionsByIds(txResult.questionSnapshot, {
+      shuffleOptionsSeedPrefix:
+        txResult.attemptNumber > 1 ? txResult.attemptId : undefined,
+    }),
     db
       .collection("assessment_responses")
       .where("attempt_id", "==", txResult.attemptId)
