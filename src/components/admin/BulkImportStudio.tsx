@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import {
   ClipboardPaste,
@@ -58,6 +58,17 @@ import {
 } from "@/lib/timing/difficulty";
 import { cn } from "@/lib/utils/cn";
 import type { QuestionDifficulty, QuestionType } from "@/types/domain";
+import { useAdminSettingsQuery } from "@/hooks/queries/usePlatformQueries";
+import {
+  useAdminQuestionSetsQuery,
+  useAdminQuestionsQuery,
+  useAdminSubjectsQuery,
+  useAdminTopicsQuery,
+  useBulkImportQuestionsMutation,
+  useCreateQuestionSetMutation,
+  useCreateTopicMutation,
+  useSaveSubjectMutation,
+} from "@/hooks/queries/useAdminQueries";
 
 interface SubjectOption {
   id: string;
@@ -177,36 +188,79 @@ function toImportPayload(
 
 export function BulkImportStudio() {
   // Destination state
-  const [subjects, setSubjects] = useState<SubjectOption[]>([]);
-  const [topics, setTopics] = useState<TopicOption[]>([]);
-  const [questionSets, setQuestionSets] = useState<QuestionSetOption[]>([]);
-  const [subjectId, setSubjectId] = useState("");
-  const [topicId, setTopicId] = useState("");
-  const [questionSetId, setQuestionSetId] = useState("");
-  const [existingPrompts, setExistingPrompts] = useState<string[]>([]);
+  const [manualSubjectId, setSubjectId] = useState("");
+  const [manualTopicId, setTopicId] = useState("");
+  const [manualQuestionSetId, setQuestionSetId] = useState("");
 
   const [defaultStatus, setDefaultStatus] = useState<"draft" | "needs_review">("draft");
   const [defaultDifficulty, setDefaultDifficulty] = useState<QuestionDifficulty>("medium");
   const [applyDefaultDifficultyWhenMissing, setApplyDefaultDifficultyWhenMissing] = useState(false);
-  const [difficultyTimings, setDifficultyTimings] = useState<DifficultyTimingsMap>(
-    DEFAULT_DIFFICULTY_TIMINGS
-  );
   const [defaultMarks, setDefaultMarks] = useState("1");
 
-  useEffect(() => {
-    fetch("/api/admin/settings")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        const row = (data?.settings ?? []).find(
-          (s: { key: string; value?: { value?: Partial<DifficultyTimingsMap> } }) =>
-            s.key === "difficulty_timings"
-        );
-        if (row?.value?.value) {
-          setDifficultyTimings({ ...DEFAULT_DIFFICULTY_TIMINGS, ...row.value.value });
-        }
-      })
-      .catch(() => {});
-  }, []);
+  const settingsQuery = useAdminSettingsQuery();
+  const subjectsQuery = useAdminSubjectsQuery(false);
+
+  const subjects = useMemo<SubjectOption[]>(
+    () => (subjectsQuery.data?.subjects ?? []).filter((s) => !s.is_archived),
+    [subjectsQuery.data]
+  );
+  const subjectId = manualSubjectId || subjects[0]?.id || "";
+
+  const topicsQuery = useAdminTopicsQuery(subjectId);
+  const topics = useMemo<TopicOption[]>(
+    () => (subjectId ? (topicsQuery.data?.topics ?? []).filter((t) => !t.is_archived) : []),
+    [subjectId, topicsQuery.data]
+  );
+  const topicId = useMemo(
+    () => (topics.some((t) => t.id === manualTopicId) ? manualTopicId : topics[0]?.id ?? ""),
+    [topics, manualTopicId]
+  );
+
+  const questionSetsQuery = useAdminQuestionSetsQuery(topicId, Boolean(topicId));
+  const questionSets = useMemo<QuestionSetOption[]>(
+    () =>
+      topicId
+        ? (questionSetsQuery.data?.questionSets ?? []).map((qs) => ({
+            id: qs.id,
+            topic_id: qs.topic_id,
+            title: qs.title,
+            is_active: Boolean(qs.is_active),
+          }))
+        : [],
+    [topicId, questionSetsQuery.data]
+  );
+  const questionSetId = useMemo(() => {
+    if (questionSets.some((s) => s.id === manualQuestionSetId)) {
+      return manualQuestionSetId;
+    }
+    const preferred = questionSets.find((s) => s.is_active) ?? questionSets[0];
+    return preferred?.id ?? "";
+  }, [questionSets, manualQuestionSetId]);
+
+  const existingQuestionsQuery = useAdminQuestionsQuery(
+    { questionSetId: questionSetId || undefined, limit: 500 },
+    Boolean(questionSetId)
+  );
+  const saveSubjectMutation = useSaveSubjectMutation();
+  const createTopicMutation = useCreateTopicMutation();
+  const createSetMutation = useCreateQuestionSetMutation();
+  const bulkImportMutation = useBulkImportQuestionsMutation();
+
+  const existingPrompts = useMemo(
+    () =>
+      (existingQuestionsQuery.data?.questions ?? []).map((q) =>
+        String(q.prompt_markdown ?? "")
+      ),
+    [existingQuestionsQuery.data]
+  );
+
+  const difficultyTimings = useMemo<DifficultyTimingsMap>(() => {
+    const row = (settingsQuery.data?.settings ?? []).find(
+      (s) => s.key === "difficulty_timings"
+    );
+    const val = row?.value?.value as Partial<DifficultyTimingsMap> | undefined;
+    return val ? { ...DEFAULT_DIFFICULTY_TIMINGS, ...val } : DEFAULT_DIFFICULTY_TIMINGS;
+  }, [settingsQuery.data]);
 
   // Quick-create destination dialogs
   const [quickCreateMode, setQuickCreateMode] = useState<"subject" | "topic" | "set" | null>(null);
@@ -247,136 +301,53 @@ export function BulkImportStudio() {
     skippedInvalidCount: number;
   } | null>(null);
 
-  const loadSubjects = useCallback(async () => {
-    const res = await fetch("/api/admin/subjects");
-    const data = await res.json();
-    const list = ((data.subjects ?? []) as SubjectOption[]).filter((s) => !s.is_archived);
-    setSubjects(list);
-    if (list[0]) setSubjectId((prev) => prev || list[0]!.id);
-  }, []);
-
-  useEffect(() => {
-    let active = true;
-    fetch("/api/admin/subjects")
-      .then((r) => r.json())
-      .then((data) => {
-        if (!active) return;
-        const list = ((data.subjects ?? []) as SubjectOption[]).filter((s) => !s.is_archived);
-        setSubjects(list);
-        if (list[0]) setSubjectId((prev) => prev || list[0]!.id);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!subjectId) return;
-    let active = true;
-    fetch(`/api/admin/topics?subjectId=${subjectId}`)
-      .then((r) => r.json())
-      .then((data) => {
-        if (!active) return;
-        const list = ((data.topics ?? []) as TopicOption[]).filter((t) => !t.is_archived);
-        setTopics(list);
-        setTopicId((prev) => (list.some((t) => t.id === prev) ? prev : list[0]?.id ?? ""));
-      });
-    return () => {
-      active = false;
-    };
-  }, [subjectId]);
-
-  useEffect(() => {
-    if (!topicId) return;
-    let active = true;
-    fetch(`/api/admin/question-sets?topicId=${topicId}`)
-      .then((r) => r.json())
-      .then((data) => {
-        if (!active) return;
-        const list = (data.questionSets ?? []) as QuestionSetOption[];
-        setQuestionSets(list);
-        const preferred = list.find((s) => s.is_active) ?? list[0];
-        setQuestionSetId((prev) =>
-          list.some((s) => s.id === prev) ? prev : preferred?.id ?? ""
-        );
-      });
-    return () => {
-      active = false;
-    };
-  }, [topicId]);
-
-  useEffect(() => {
-    if (!questionSetId) return;
-    let active = true;
-    fetch(`/api/admin/questions?questionSetId=${questionSetId}&limit=500`)
-      .then((r) => r.json())
-      .then((data) => {
-        if (!active) return;
-        const list = (data.questions ?? []) as Array<{ prompt_markdown?: string }>;
-        setExistingPrompts(list.map((q) => String(q.prompt_markdown ?? "")));
-      });
-    return () => {
-      active = false;
-    };
-  }, [questionSetId]);
-
   async function handleQuickCreate(e: React.FormEvent) {
     e.preventDefault();
     if (!quickTitle.trim() || !quickCreateMode) return;
     setCreatingDest(true);
     try {
       if (quickCreateMode === "subject") {
-        const res = await fetch("/api/admin/subjects", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
+        const data = await saveSubjectMutation.mutateAsync({
+          payload: {
             title: quickTitle.trim(),
             subjectCode: quickCode.trim(),
+            description: "",
             displayOrder: subjects.length + 1,
             isPublished: true,
-          }),
+          },
         });
-        const data = await res.json();
-        if (res.ok && data.subject) {
-          await loadSubjects();
+        if (data.subject) {
           setSubjectId(data.subject.id);
         }
       } else if (quickCreateMode === "topic" && subjectId) {
-        const res = await fetch("/api/admin/topics", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            subjectId,
-            title: quickTitle.trim(),
-            displayOrder: topics.length + 1,
-            isPublished: true,
-          }),
+        const data = await createTopicMutation.mutateAsync({
+          subjectId,
+          title: quickTitle.trim(),
+          description: "",
+          displayOrder: topics.length + 1,
+          isPublished: true,
         });
-        const data = await res.json();
-        if (res.ok && data.topic) {
-          setTopics((prev) => [...prev, data.topic]);
+        if (data.topic) {
           setTopicId(data.topic.id);
         }
       } else if (quickCreateMode === "set" && topicId) {
-        const res = await fetch("/api/admin/question-sets", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            topicId,
-            title: quickTitle.trim(),
-            isActive: true,
-            isPublished: true,
-          }),
+        const data = await createSetMutation.mutateAsync({
+          topicId,
+          title: quickTitle.trim(),
+          isActive: true,
         });
-        const data = await res.json();
-        if (res.ok && data.questionSet) {
-          setQuestionSets((prev) => [...prev, data.questionSet]);
+        if (data.questionSet) {
           setQuestionSetId(data.questionSet.id);
         }
       }
       setQuickCreateMode(null);
       setQuickTitle("");
       setQuickCode("");
+    } catch (err) {
+      setFeedback({
+        type: "destructive",
+        text: err instanceof Error ? err.message : "Failed to create destination.",
+      });
     } finally {
       setCreatingDest(false);
     }
@@ -609,22 +580,12 @@ export function BulkImportStudio() {
         )
       );
 
-      const res = await fetch("/api/admin/questions/import", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          questionSetId,
-          idempotencyKey,
-          sourceType: importMethod === "file" ? "csv" : "paste",
-          questions: payloadQuestions,
-        }),
+      const data = await bulkImportMutation.mutateAsync({
+        questionSetId,
+        idempotencyKey,
+        sourceType: importMethod === "file" ? "csv" : "paste",
+        questions: payloadQuestions,
       });
-
-      const data = await res.json();
-      if (!res.ok) {
-        setFeedback({ type: "destructive", text: data.error ?? "Bulk import failed." });
-        return;
-      }
 
       setLastBatchResult({
         batchId: data.batchId,
@@ -650,8 +611,11 @@ export function BulkImportStudio() {
             : ""
         }`,
       });
-    } catch {
-      setFeedback({ type: "destructive", text: "Network error during bulk import." });
+    } catch (err) {
+      setFeedback({
+        type: "destructive",
+        text: err instanceof Error ? err.message : "Bulk import failed.",
+      });
     } finally {
       setImporting(false);
     }

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useMemo, useState } from "react";
 import { Plus, Sparkles, FileQuestion } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -11,99 +11,47 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { MathText } from "@/components/math/MathText";
 import { QuestionEditorDialog } from "@/components/admin/QuestionEditorDialog";
 import { cn } from "@/lib/utils/cn";
+import {
+  useAdminPracticeQuestionsQuery,
+  useAdminPracticeSetsQuery,
+  useAdminSubjectsQuery,
+  useCreatePracticeSetMutation,
+} from "@/hooks/queries/useAdminQueries";
 
 export default function AdminPracticeBankPage() {
-  const [subjects, setSubjects] = useState<{ id: string; title: string }[]>([]);
-  const [selectedSubjectId, setSelectedSubjectId] = useState("");
-  const [sets, setSets] = useState<{ id: string; title: string; subjects?: { title?: string } }[]>(
-    []
-  );
-  const [selectedSetId, setSelectedSetId] = useState("");
-  const [questions, setQuestions] = useState<
-    { id: string; question_type: string; prompt_markdown: string; status: string }[]
-  >([]);
+  const [manualSubjectId, setSelectedSubjectId] = useState("");
+  const [manualSetId, setSelectedSetId] = useState("");
   const [newSetTitle, setNewSetTitle] = useState("");
   const [editorOpen, setEditorOpen] = useState(false);
 
-  const loadData = useCallback(async () => {
-    const [subRes, setRes] = await Promise.all([
-      fetch("/api/admin/subjects"),
-      fetch("/api/admin/practice/sets"),
-    ]);
-    const subData = await subRes.json();
-    const setData = await setRes.json();
-    setSubjects(subData.subjects ?? []);
-    if (subData.subjects?.[0]?.id && !selectedSubjectId) {
-      setSelectedSubjectId(subData.subjects[0].id);
-    }
-    const setList = setData.practiceSets ?? [];
-    setSets(setList);
-    if (setList[0]?.id && !selectedSetId) {
-      setSelectedSetId(setList[0].id);
-    }
-  }, [selectedSubjectId, selectedSetId]);
+  const subjectsQuery = useAdminSubjectsQuery(false);
+  const setsQuery = useAdminPracticeSetsQuery();
 
-  const loadQuestions = useCallback(async (setId: string) => {
-    if (!setId) return;
-    const res = await fetch(`/api/admin/practice/questions?practiceSetId=${setId}`);
-    const data = await res.json();
-    setQuestions(data.questions ?? []);
-  }, []);
+  const subjects = useMemo(
+    () => subjectsQuery.data?.subjects ?? [],
+    [subjectsQuery.data]
+  );
+  const sets = useMemo(
+    () => setsQuery.data?.practiceSets ?? [],
+    [setsQuery.data]
+  );
+  const selectedSubjectId = manualSubjectId || subjects[0]?.id || "";
+  const selectedSetId = manualSetId || sets[0]?.id || "";
 
-  useEffect(() => {
-    let active = true;
-    Promise.all([
-      fetch("/api/admin/subjects").then((r) => r.json()),
-      fetch("/api/admin/practice/sets").then((r) => r.json()),
-    ]).then(([subData, setData]) => {
-      if (!active) return;
-      setSubjects(subData.subjects ?? []);
-      if (subData.subjects?.[0]?.id) {
-        setSelectedSubjectId((prev) => prev || subData.subjects[0].id);
-      }
-      const setList = setData.practiceSets ?? [];
-      setSets(setList);
-      if (setList[0]?.id) {
-        setSelectedSetId((prev) => prev || setList[0].id);
-      }
-    });
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!selectedSetId) return;
-    let active = true;
-    fetch(`/api/admin/practice/questions?practiceSetId=${selectedSetId}`)
-      .then((r) => r.json())
-      .then((data) => {
-        if (!active) return;
-        setQuestions(data.questions ?? []);
-      });
-    return () => {
-      active = false;
-    };
-  }, [selectedSetId]);
+  const questionsQuery = useAdminPracticeQuestionsQuery(selectedSetId);
+  const createSetMutation = useCreatePracticeSetMutation();
+  const questions = questionsQuery.data?.questions ?? [];
 
   async function createPracticeSet(e: React.FormEvent) {
     e.preventDefault();
     if (!selectedSubjectId || !newSetTitle.trim()) return;
-    const res = await fetch("/api/admin/practice/sets", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        subjectId: selectedSubjectId,
-        title: newSetTitle.trim(),
-        isPublished: true,
-      }),
+    const data = await createSetMutation.mutateAsync({
+      subjectId: selectedSubjectId,
+      title: newSetTitle.trim(),
+      isPublished: true,
     });
-    if (res.ok) {
-      const data = await res.json();
-      setNewSetTitle("");
-      await loadData();
-      setSelectedSetId(data.practiceSet.id);
-    }
+    setNewSetTitle("");
+    setSelectedSetId(data.practiceSet.id);
   }
 
   return (
@@ -240,7 +188,7 @@ export default function AdminPracticeBankPage() {
           endpointUrl="/api/admin/practice/questions"
           setIdFieldName="practiceQuestionSetId"
           targetSetId={selectedSetId}
-          onSaved={() => loadQuestions(selectedSetId)}
+          onSaved={() => {}}
         />
       )}
     </div>

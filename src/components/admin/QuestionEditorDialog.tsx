@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Plus, Trash2, Upload, Loader2, X, CheckCircle2, FlaskConical, Clock } from "lucide-react";
 import {
   Dialog,
@@ -25,6 +25,11 @@ import {
   resolveQuestionTiming,
   type DifficultyTimingsMap,
 } from "@/lib/timing/difficulty";
+import { useAdminSettingsQuery } from "@/hooks/queries/usePlatformQueries";
+import {
+  useAdminQuestionDetailQuery,
+  useSaveQuestionMutation,
+} from "@/hooks/queries/useAdminQueries";
 import type {
   AnswerFormat,
   AnswerValidationDetail,
@@ -60,14 +65,10 @@ export function QuestionEditorDialog({
   onSaved,
 }: QuestionEditorDialogProps) {
   const isEditMode = Boolean(questionId);
-  const [loadingExisting, setLoadingExisting] = useState(false);
   const [questionType, setQuestionType] = useState<QuestionType>("mcq");
   const [promptMarkdown, setPromptMarkdown] = useState("");
   const [difficulty, setDifficulty] = useState<QuestionDifficulty>("medium");
   const [timeOverrideSeconds, setTimeOverrideSeconds] = useState("");
-  const [difficultyTimings, setDifficultyTimings] = useState<DifficultyTimingsMap>(
-    DEFAULT_DIFFICULTY_TIMINGS
-  );
   const [marks, setMarks] = useState("1");
   const [status, setStatus] = useState<QuestionStatus>("published");
   const [explanationPrivate, setExplanationPrivate] = useState("");
@@ -117,133 +118,145 @@ export function QuestionEditorDialog({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!open) return;
-    fetch("/api/admin/settings")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        const row = (data?.settings ?? []).find(
-          (s: { key: string; value?: { value?: Partial<DifficultyTimingsMap> } }) =>
-            s.key === "difficulty_timings"
-        );
-        if (row?.value?.value) {
-          setDifficultyTimings({ ...DEFAULT_DIFFICULTY_TIMINGS, ...row.value.value });
-        }
-      })
-      .catch(() => {});
-  }, [open]);
+  const settingsQuery = useAdminSettingsQuery();
+  const questionDetailQuery = useAdminQuestionDetailQuery(
+    questionId ?? null,
+    Boolean(open && questionId)
+  );
+  const saveQuestionMutation = useSaveQuestionMutation();
+
+  const loadingExisting = Boolean(open && questionId && questionDetailQuery.isLoading);
+
+  const difficultyTimings = useMemo<DifficultyTimingsMap>(() => {
+    const row = (settingsQuery.data?.settings ?? []).find(
+      (s) => s.key === "difficulty_timings"
+    );
+    const val = row?.value?.value as Partial<DifficultyTimingsMap> | undefined;
+    return val ? { ...DEFAULT_DIFFICULTY_TIMINGS, ...val } : DEFAULT_DIFFICULTY_TIMINGS;
+  }, [settingsQuery.data]);
 
   useEffect(() => {
     if (!open || !questionId) return;
+    if (questionDetailQuery.error) {
+      queueMicrotask(() => setError("Could not load question details."));
+      return;
+    }
+    const q = questionDetailQuery.data?.question as Record<string, unknown> | undefined;
+    if (!q) return;
+    queueMicrotask(() => {
+      setQuestionType((q.question_type as QuestionType) ?? "mcq");
+      setPromptMarkdown(String(q.prompt_markdown ?? ""));
+      setDifficulty((q.difficulty as QuestionDifficulty) ?? "medium");
+      setTimeOverrideSeconds(
+        q.time_override_seconds ? String(q.time_override_seconds) : ""
+      );
+      setMarks(String(q.marks ?? 1));
+      setStatus((q.status as QuestionStatus) ?? "draft");
+      setExplanationPrivate(String(q.explanation_private ?? ""));
+      setUploadedImages(
+        ((q.images ?? []) as { id: string; public_url: string }[]).map((img) => ({
+          id: img.id,
+          public_url: img.public_url,
+        }))
+      );
 
-    let active = true;
-    fetch(`/api/admin/questions/${questionId}`)
-      .then((r) => {
-        if (active) setLoadingExisting(true);
-        return r.json();
-      })
-      .then((data) => {
-        if (!active || !data.question) return;
-        const q = data.question;
-        setQuestionType((q.question_type as QuestionType) ?? "mcq");
-        setPromptMarkdown(String(q.prompt_markdown ?? ""));
-        setDifficulty((q.difficulty as QuestionDifficulty) ?? "medium");
-        setTimeOverrideSeconds(
-          q.time_override_seconds ? String(q.time_override_seconds) : ""
-        );
-        setMarks(String(q.marks ?? 1));
-        setStatus((q.status as QuestionStatus) ?? "draft");
-        setExplanationPrivate(String(q.explanation_private ?? ""));
-        setUploadedImages(
-          (q.images ?? []).map((img: { id: string; public_url: string }) => ({
-            id: img.id,
-            public_url: img.public_url,
-          }))
-        );
+      const ansRows = (q.acceptedAnswers ?? []) as Array<{
+        correct_option_id?: string | null;
+        answer_text?: string | null;
+        case_sensitive?: boolean;
+        trim_whitespace?: boolean;
+        collapse_whitespace?: boolean;
+        max_length?: number | null;
+        numeric_value?: number | null;
+        numeric_tolerance?: number | null;
+        tolerance_type?: "absolute" | "percentage";
+        expected_unit?: string | null;
+        unit_required?: boolean;
+        format?: AnswerFormat;
+        equivalence_mode?: EquivalenceMode;
+        allow_missing_unit?: boolean;
+      }>;
 
-        const ansRows = (q.acceptedAnswers ?? []) as Array<{
-          correct_option_id?: string | null;
-          answer_text?: string | null;
-          case_sensitive?: boolean;
-          trim_whitespace?: boolean;
-          collapse_whitespace?: boolean;
-          max_length?: number | null;
-          numeric_value?: number | null;
-          numeric_tolerance?: number | null;
-          tolerance_type?: "absolute" | "percentage";
-          expected_unit?: string | null;
-          unit_required?: boolean;
-          format?: AnswerFormat;
-          equivalence_mode?: EquivalenceMode;
-          allow_missing_unit?: boolean;
+      if (q.question_type === "mcq") {
+        const correctId = ansRows.find((a) => a.correct_option_id)?.correct_option_id;
+        const opts = (q.options ?? []) as Array<{
+          id: string;
+          option_label: string;
+          option_text: string;
         }>;
-
-        if (q.question_type === "mcq") {
-          const correctId = ansRows.find((a) => a.correct_option_id)?.correct_option_id;
-          const opts = (q.options ?? []) as Array<{
-            id: string;
-            option_label: string;
-            option_text: string;
-          }>;
-          setOptions(
-            opts.length > 0
-              ? opts.map((o, i) => ({
-                  label: o.option_label || String.fromCharCode(65 + i),
-                  text: o.option_text,
-                  isCorrect: o.id === correctId,
-                }))
-              : [
-                  { label: "A", text: "", isCorrect: true },
-                  { label: "B", text: "", isCorrect: false },
-                ]
-          );
-        } else if (q.question_type === "short_answer") {
-          const rules: ShortAnswerRuleDraft[] = ansRows
-            .filter((a) => Boolean(a.answer_text))
-            .map((a) => ({
-              expression: String(a.answer_text ?? ""),
-              format: a.format ?? "plain",
-              equivalenceMode: a.equivalence_mode ?? "exact",
-              tolerance: a.numeric_tolerance !== undefined && a.numeric_tolerance !== null ? String(a.numeric_tolerance) : "0",
-              toleranceType: a.tolerance_type ?? "absolute",
-            }));
-          setShortAnswerRules(
-            rules.length > 0
-              ? rules
-              : [{ expression: "", format: "plain", equivalenceMode: "exact", tolerance: "0", toleranceType: "absolute" }]
-          );
-          setCaseSensitive(Boolean(ansRows[0]?.case_sensitive));
-          setIgnoreWhitespace(ansRows[0]?.trim_whitespace !== false);
-          setMaxLength(ansRows[0]?.max_length ? String(ansRows[0].max_length) : "");
-          setShortRequiredUnit(ansRows[0]?.expected_unit ?? "");
-          setShortAllowMissingUnit(Boolean(ansRows[0]?.allow_missing_unit));
-        } else if (q.question_type === "numerical") {
-          const row = ansRows[0];
-          setNumValue(row?.numeric_value !== undefined && row?.numeric_value !== null ? String(row.numeric_value) : "0");
-          setNumTolerance(row?.numeric_tolerance !== undefined && row?.numeric_tolerance !== null ? String(row.numeric_tolerance) : "0");
-          setToleranceType(row?.tolerance_type ?? "absolute");
-          setExpectedUnit(row?.expected_unit ?? "");
-          setUnitRequired(Boolean(row?.unit_required));
-        } else if (q.question_type === "essay") {
-          const cfg = q.essay_config ?? {};
-          setEssayExpectedAnswer(String(cfg.expected_answer ?? ""));
-          setEssayMarkingGuide(String(cfg.marking_guide ?? ""));
-          setEssayMinWords(cfg.min_words ? String(cfg.min_words) : "");
-          setEssayMaxWords(cfg.max_words ? String(cfg.max_words) : "");
-          setRequiresManualGrading(cfg.requires_manual_grading !== false);
-        }
-      })
-      .catch(() => {
-        if (active) setError("Could not load question details.");
-      })
-      .finally(() => {
-        if (active) setLoadingExisting(false);
-      });
-
-    return () => {
-      active = false;
-    };
-  }, [open, questionId]);
+        setOptions(
+          opts.length > 0
+            ? opts.map((o, i) => ({
+                label: o.option_label || String.fromCharCode(65 + i),
+                text: o.option_text,
+                isCorrect: o.id === correctId,
+              }))
+            : [
+                { label: "A", text: "", isCorrect: true },
+                { label: "B", text: "", isCorrect: false },
+              ]
+        );
+      } else if (q.question_type === "short_answer") {
+        const rules: ShortAnswerRuleDraft[] = ansRows
+          .filter((a) => Boolean(a.answer_text))
+          .map((a) => ({
+            expression: String(a.answer_text ?? ""),
+            format: a.format ?? "plain",
+            equivalenceMode: a.equivalence_mode ?? "exact",
+            tolerance:
+              a.numeric_tolerance !== undefined && a.numeric_tolerance !== null
+                ? String(a.numeric_tolerance)
+                : "0",
+            toleranceType: a.tolerance_type ?? "absolute",
+          }));
+        setShortAnswerRules(
+          rules.length > 0
+            ? rules
+            : [
+                {
+                  expression: "",
+                  format: "plain",
+                  equivalenceMode: "exact",
+                  tolerance: "0",
+                  toleranceType: "absolute",
+                },
+              ]
+        );
+        setCaseSensitive(Boolean(ansRows[0]?.case_sensitive));
+        setIgnoreWhitespace(ansRows[0]?.trim_whitespace !== false);
+        setMaxLength(ansRows[0]?.max_length ? String(ansRows[0].max_length) : "");
+        setShortRequiredUnit(ansRows[0]?.expected_unit ?? "");
+        setShortAllowMissingUnit(Boolean(ansRows[0]?.allow_missing_unit));
+      } else if (q.question_type === "numerical") {
+        const row = ansRows[0];
+        setNumValue(
+          row?.numeric_value !== undefined && row?.numeric_value !== null
+            ? String(row.numeric_value)
+            : "0"
+        );
+        setNumTolerance(
+          row?.numeric_tolerance !== undefined && row?.numeric_tolerance !== null
+            ? String(row.numeric_tolerance)
+            : "0"
+        );
+        setToleranceType(row?.tolerance_type ?? "absolute");
+        setExpectedUnit(row?.expected_unit ?? "");
+        setUnitRequired(Boolean(row?.unit_required));
+      } else if (q.question_type === "essay") {
+        const cfg = (q.essay_config ?? {}) as Record<string, unknown>;
+        setEssayExpectedAnswer(String(cfg.expected_answer ?? ""));
+        setEssayMarkingGuide(String(cfg.marking_guide ?? ""));
+        setEssayMinWords(cfg.min_words ? String(cfg.min_words) : "");
+        setEssayMaxWords(cfg.max_words ? String(cfg.max_words) : "");
+        setRequiresManualGrading(cfg.requires_manual_grading !== false);
+      }
+    });
+  }, [
+    open,
+    questionId,
+    questionDetailQuery.data,
+    questionDetailQuery.error,
+  ]);
 
   async function handleImageUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -378,24 +391,23 @@ export function QuestionEditorDialog({
     }
 
     const targetUrl = isEditMode ? `/api/admin/questions/${questionId}` : endpointUrl;
-    const res = await fetch(targetUrl, {
-      method: isEditMode ? "PATCH" : "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    const data = await res.json();
-    setSaving(false);
-
-    if (!res.ok) {
-      setError(data.error ?? "Could not save question.");
-      return;
+    try {
+      await saveQuestionMutation.mutateAsync({
+        targetUrl,
+        method: isEditMode ? "PATCH" : "POST",
+        payload,
+        questionId,
+      });
+      setPromptMarkdown("");
+      setExplanationPrivate("");
+      setUploadedImages([]);
+      onOpenChange(false);
+      onSaved();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save question.");
+    } finally {
+      setSaving(false);
     }
-
-    setPromptMarkdown("");
-    setExplanationPrivate("");
-    setUploadedImages([]);
-    onOpenChange(false);
-    onSaved();
   }
 
   return (

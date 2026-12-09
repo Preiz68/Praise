@@ -1,47 +1,19 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, Upload, CheckCircle2, AlertTriangle, XCircle, Loader2 } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
-
-interface ImportBatchRow {
-  id: string;
-  admin_id: string;
-  subject_title: string | null;
-  topic_title: string | null;
-  question_set_title: string | null;
-  status: "completed" | "partial" | "failed";
-  source_type: string;
-  total_parsed: number;
-  imported_count: number;
-  failed_count: number;
-  errors: { index: number; error: string }[];
-  created_at: string;
-}
+import { useAdminImportBatchesQuery } from "@/hooks/queries/useAdminQueries";
 
 export default function AdminImportHistoryPage() {
-  const [batches, setBatches] = useState<ImportBatchRow[]>([]);
-  const [loading, setLoading] = useState(true);
   const [expandedId, setExpandedId] = useState<string | null>(null);
-
-  useEffect(() => {
-    let active = true;
-    fetch("/api/admin/import-batches")
-      .then((r) => r.json())
-      .then((data) => {
-        if (active) setBatches(data.batches ?? []);
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
+  const batchesQuery = useAdminImportBatchesQuery();
+  const batches = batchesQuery.data?.batches ?? [];
+  const loading = batchesQuery.isLoading;
 
   return (
     <div className="space-y-6">

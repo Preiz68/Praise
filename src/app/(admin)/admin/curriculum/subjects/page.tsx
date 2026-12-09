@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import {
   Plus,
@@ -33,36 +33,23 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  useAdminSubjectsQuery,
+  useAdminTopicsQuery,
+  useCreateTopicMutation,
+  useDeleteSubjectMutation,
+  usePatchSubjectMutation,
+  usePatchTopicMutation,
+  useReorderTopicsMutation,
+  useSaveSubjectMutation,
+  type AdminSubjectDTO,
+  type AdminTopicDTO,
+} from "@/hooks/queries/useAdminQueries";
 
-interface SubjectRow {
-  id: string;
-  title: string;
-  subject_code?: string;
-  icon?: string | null;
-  description: string;
-  display_order: number;
-  is_published: boolean;
-  is_archived?: boolean;
-  updated_at?: string;
-  topic_count?: number;
-  question_count?: number;
-  enrolled_count?: number;
-}
-
-interface TopicRow {
-  id: string;
-  subject_id: string;
-  title: string;
-  description: string;
-  display_order: number;
-  is_published: boolean;
-  is_archived?: boolean;
-  mastery_threshold?: number;
-}
+type SubjectRow = AdminSubjectDTO;
+type TopicRow = AdminTopicDTO;
 
 export default function AdminSubjectsPage() {
-  const [subjects, setSubjects] = useState<SubjectRow[]>([]);
-  const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [showArchived, setShowArchived] = useState(false);
   const [feedback, setFeedback] = useState<{ type: "success" | "destructive"; text: string } | null>(
@@ -84,49 +71,27 @@ export default function AdminSubjectsPage() {
 
   // Topic management drawer/panel
   const [managedSubject, setManagedSubject] = useState<SubjectRow | null>(null);
-  const [topics, setTopics] = useState<TopicRow[]>([]);
-  const [loadingTopics, setLoadingTopics] = useState(false);
   const [newTopicTitle, setNewTopicTitle] = useState("");
   const [newTopicDesc, setNewTopicDesc] = useState("");
   const [editingTopic, setEditingTopic] = useState<TopicRow | null>(null);
   const [pendingReorder, setPendingReorder] = useState<TopicRow[] | null>(null);
 
-  const loadSubjects = useCallback(async () => {
-    setLoading(true);
-    try {
-      const res = await fetch("/api/admin/subjects?includeStats=1");
-      const data = await res.json();
-      setSubjects(data.subjects ?? []);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const subjectsQuery = useAdminSubjectsQuery(true);
+  const topicsQuery = useAdminTopicsQuery(managedSubject?.id ?? "");
+  const saveSubjectMutation = useSaveSubjectMutation();
+  const patchSubjectMutation = usePatchSubjectMutation();
+  const deleteSubjectMutation = useDeleteSubjectMutation();
+  const createTopicMutation = useCreateTopicMutation();
+  const patchTopicMutation = usePatchTopicMutation();
+  const reorderTopicsMutation = useReorderTopicsMutation();
 
-  useEffect(() => {
-    let active = true;
-    fetch("/api/admin/subjects?includeStats=1")
-      .then((r) => r.json())
-      .then((data) => {
-        if (active) setSubjects(data.subjects ?? []);
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  const loadTopics = useCallback(async (subjectId: string) => {
-    setLoadingTopics(true);
-    try {
-      const res = await fetch(`/api/admin/topics?subjectId=${subjectId}`);
-      const data = await res.json();
-      setTopics(data.topics ?? []);
-    } finally {
-      setLoadingTopics(false);
-    }
-  }, []);
+  const subjects = useMemo(() => subjectsQuery.data?.subjects ?? [], [subjectsQuery.data]);
+  const loading = subjectsQuery.isLoading;
+  const topics = useMemo(
+    () => (managedSubject ? (topicsQuery.data?.topics ?? []) : []),
+    [managedSubject, topicsQuery.data]
+  );
+  const loadingTopics = topicsQuery.isLoading;
 
   function openCreateSubject() {
     setEditingSubject(null);
@@ -160,26 +125,21 @@ export default function AdminSubjectsPage() {
         displayOrder: Number(subOrder) || 1,
         isPublished: subPublished,
       };
-      const res = await fetch(
-        editingSubject ? `/api/admin/subjects/${editingSubject.id}` : "/api/admin/subjects",
-        {
-          method: editingSubject ? "PATCH" : "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload),
-        }
-      );
-      const data = await res.json();
-      if (!res.ok) {
-        setFeedback({ type: "destructive", text: data.error ?? "Failed to save subject." });
-        return;
-      }
+      await saveSubjectMutation.mutateAsync({
+        id: editingSubject?.id,
+        payload,
+      });
       setSubjectModalOpen(false);
-      await loadSubjects();
       setFeedback({
         type: "success",
         text: editingSubject
           ? "Subject updated without affecting historical records."
           : "Subject created. You can now add topics and import questions.",
+      });
+    } catch (err) {
+      setFeedback({
+        type: "destructive",
+        text: err instanceof Error ? err.message : "Failed to save subject.",
       });
     } finally {
       setSavingSubject(false);
@@ -188,93 +148,83 @@ export default function AdminSubjectsPage() {
 
   async function toggleArchiveSubject(s: SubjectRow) {
     const nextArchive = !s.is_archived;
-    const res = await fetch(`/api/admin/subjects/${s.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        isArchived: nextArchive,
-        isPublished: nextArchive ? false : true,
-      }),
-    });
-    if (res.ok) {
-      await loadSubjects();
+    try {
+      await patchSubjectMutation.mutateAsync({
+        id: s.id,
+        payload: {
+          isArchived: nextArchive,
+          isPublished: nextArchive ? false : true,
+        },
+      });
       setFeedback({
         type: "success",
         text: nextArchive
           ? `"${s.title}" archived. Student progress and historical results are preserved.`
           : `"${s.title}" restored to active subjects.`,
       });
+    } catch (err) {
+      setFeedback({
+        type: "destructive",
+        text: err instanceof Error ? err.message : "Failed to update subject.",
+      });
     }
   }
 
   async function confirmDeleteSubject() {
     if (!deleteTarget) return;
-    const res = await fetch(`/api/admin/subjects/${deleteTarget.id}`, {
-      method: "DELETE",
-    });
-    const data = await res.json();
+    const target = deleteTarget;
     setDeleteTarget(null);
-    if (!res.ok) {
-      setFeedback({ type: "destructive", text: data.error ?? "Cannot delete subject." });
-      return;
+    try {
+      await deleteSubjectMutation.mutateAsync(target.id);
+      setFeedback({ type: "success", text: `Deleted "${target.title}".` });
+    } catch (err) {
+      setFeedback({
+        type: "destructive",
+        text: err instanceof Error ? err.message : "Cannot delete subject.",
+      });
     }
-    await loadSubjects();
-    setFeedback({ type: "success", text: `Deleted "${deleteTarget.title}".` });
   }
 
   async function handleCreateTopic(e: React.FormEvent) {
     e.preventDefault();
     if (!managedSubject || !newTopicTitle.trim()) return;
-    const res = await fetch("/api/admin/topics", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        subjectId: managedSubject.id,
-        title: newTopicTitle.trim(),
-        description: newTopicDesc.trim(),
-        displayOrder: topics.length + 1,
-        isPublished: true,
-      }),
+    await createTopicMutation.mutateAsync({
+      subjectId: managedSubject.id,
+      title: newTopicTitle.trim(),
+      description: newTopicDesc.trim(),
+      displayOrder: topics.length + 1,
+      isPublished: true,
     });
-    if (res.ok) {
-      setNewTopicTitle("");
-      setNewTopicDesc("");
-      await loadTopics(managedSubject.id);
-      await loadSubjects();
-    }
+    setNewTopicTitle("");
+    setNewTopicDesc("");
   }
 
   async function handleSaveTopicEdit(e: React.FormEvent) {
     e.preventDefault();
     if (!editingTopic || !managedSubject) return;
-    const res = await fetch(`/api/admin/topics/${editingTopic.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
+    await patchTopicMutation.mutateAsync({
+      id: editingTopic.id,
+      subjectId: managedSubject.id,
+      payload: {
         title: editingTopic.title.trim(),
         description: editingTopic.description.trim(),
         isPublished: editingTopic.is_published,
-      }),
+      },
     });
-    if (res.ok) {
-      setEditingTopic(null);
-      await loadTopics(managedSubject.id);
-    }
+    setEditingTopic(null);
   }
 
   async function toggleArchiveTopic(t: TopicRow) {
     if (!managedSubject) return;
     const nextArchive = !t.is_archived;
-    await fetch(`/api/admin/topics/${t.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
+    await patchTopicMutation.mutateAsync({
+      id: t.id,
+      subjectId: managedSubject.id,
+      payload: {
         isArchived: nextArchive,
         isPublished: nextArchive ? false : true,
-      }),
+      },
     });
-    await loadTopics(managedSubject.id);
-    await loadSubjects();
   }
 
   function requestMoveTopic(index: number, dir: -1 | 1) {
@@ -288,16 +238,11 @@ export default function AdminSubjectsPage() {
 
   async function confirmTopicReorder() {
     if (!pendingReorder || !managedSubject) return;
-    await fetch("/api/admin/topics/reorder", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        subjectId: managedSubject.id,
-        orderedTopicIds: pendingReorder.map((t) => t.id),
-      }),
+    await reorderTopicsMutation.mutateAsync({
+      subjectId: managedSubject.id,
+      orderedTopicIds: pendingReorder.map((t) => t.id),
     });
     setPendingReorder(null);
-    await loadTopics(managedSubject.id);
   }
 
   const filteredSubjects = useMemo(() => {
@@ -449,7 +394,6 @@ export default function AdminSubjectsPage() {
                     variant="outline"
                     onClick={() => {
                       setManagedSubject(s);
-                      loadTopics(s.id);
                     }}
                   >
                     <FolderTree className="h-3.5 w-3.5" /> Topics

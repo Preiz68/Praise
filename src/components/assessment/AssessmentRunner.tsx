@@ -2,10 +2,10 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
   ArrowRight,
-  CheckCircle2,
   Clock,
   RotateCcw,
   Award,
@@ -16,6 +16,8 @@ import {
   SkipForward,
   Check,
   Flag,
+  LogOut,
+  AlertTriangle,
 } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -24,11 +26,19 @@ import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
   AnimatedQuestionTransition,
   FadeSlideIn,
 } from "@/components/motion/MotionPrimitives";
 import { QuestionRenderer } from "@/components/assessment/QuestionRenderer";
 import { useActiveHeartbeat } from "@/hooks/useActiveHeartbeat";
+import { useInactivityTimeout } from "@/hooks/useInactivityTimeout";
 import { useQuestionAnswerState } from "@/hooks/useQuestionAnswerState";
 import { apiFetch } from "@/lib/http/client";
 import { cn } from "@/lib/utils/cn";
@@ -61,6 +71,7 @@ interface InitialSession {
 }
 
 export function AssessmentRunner({ topicId }: { topicId: string }) {
+  const router = useRouter();
   const [session, setSession] = useState<InitialSession | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -88,6 +99,9 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
   const [answeredQuestionIds, setAnsweredQuestionIds] = useState<Set<string>>(() => new Set());
   const [skippedQuestionIds, setSkippedQuestionIds] = useState<Set<string>>(() => new Set());
   const [finishingEarly, setFinishingEarly] = useState(false);
+  const [inactivityEnded, setInactivityEnded] = useState(false);
+  const [exitDialogOpen, setExitDialogOpen] = useState(false);
+  const [exitingQuiz, setExitingQuiz] = useState(false);
   const clockOffsetRef = useRef<number>(0);
   const expireTriggeredRef = useRef<boolean>(false);
   const questionStartRef = useRef<number>(0);
@@ -122,6 +136,8 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
       resetAnswerInputs();
       setSubmitError(null);
       setLastFeedback(null);
+      setInactivityEnded(false);
+      setExitDialogOpen(false);
       questionStartRef.current = Date.now();
       idempotencyKeyRef.current = crypto.randomUUID();
     },
@@ -364,34 +380,74 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
     goToQuestion,
   ]);
 
+  const finalizeAttempt = useCallback(async () => {
+    if (!session) return null;
+    const res = await apiFetch<AnswerVerificationResult>(
+      `/api/assessments/${session.attemptId}/finish`,
+      { method: "POST" }
+    );
+    setSession((prev) =>
+      prev
+        ? {
+            ...prev,
+            status: "completed",
+            answeredCount: res.answeredCount,
+            correctCount: res.correctCount,
+            incorrectCount: res.incorrectCount,
+            scorePercentage: res.scorePercentage,
+          }
+        : null
+    );
+    setLastFeedback(res);
+    return res;
+  }, [session]);
+
   const handleFinishEarly = useCallback(async () => {
     if (!session || finishingEarly) return;
     setFinishingEarly(true);
     setSubmitError(null);
     try {
-      const res = await apiFetch<AnswerVerificationResult>(
-        `/api/assessments/${session.attemptId}/finish`,
-        { method: "POST" }
-      );
-      setSession((prev) =>
-        prev
-          ? {
-              ...prev,
-              status: "completed",
-              answeredCount: res.answeredCount,
-              correctCount: res.correctCount,
-              incorrectCount: res.incorrectCount,
-              scorePercentage: res.scorePercentage,
-            }
-          : null
-      );
-      setLastFeedback(res);
+      await finalizeAttempt();
     } catch (err) {
       setSubmitError(err instanceof Error ? err.message : "Unable to finish assessment.");
     } finally {
       setFinishingEarly(false);
     }
-  }, [session, finishingEarly]);
+  }, [session, finishingEarly, finalizeAttempt]);
+
+  const handleInactivityTimeout = useCallback(async () => {
+    if (!session || session.status === "completed") return;
+    setExitDialogOpen(false);
+    setInactivityEnded(true);
+    try {
+      await finalizeAttempt();
+    } catch (err) {
+      setSubmitError(
+        err instanceof Error
+          ? err.message
+          : "Quiz ended due to inactivity, but could not sync final state."
+      );
+    }
+  }, [session, finalizeAttempt]);
+
+  const handleExitQuiz = useCallback(async () => {
+    if (!session || exitingQuiz) return;
+    setExitingQuiz(true);
+    setSubmitError(null);
+    try {
+      await finalizeAttempt();
+      setExitDialogOpen(false);
+      router.push("/subjects");
+    } catch (err) {
+      setSubmitError(err instanceof Error ? err.message : "Unable to exit quiz.");
+      setExitingQuiz(false);
+    }
+  }, [session, exitingQuiz, finalizeAttempt, router]);
+
+  const { secondsRemaining: inactivitySeconds, showInactivityWarning } = useInactivityTimeout({
+    enabled: Boolean(session && !isCompleted),
+    onTimeout: handleInactivityTimeout,
+  });
 
   // Keyboard shortcuts for fast, accessible MCQ selection & progression
   useEffect(() => {
@@ -506,6 +562,19 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
           </div>
 
           <CardContent className="space-y-6 pt-6">
+            {inactivityEnded && (
+              <Alert variant="warning" className="flex items-start gap-2.5">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+                <div>
+                  <p className="font-semibold">Ended due to inactivity</p>
+                  <p className="mt-0.5 text-xs">
+                    This quiz was automatically ended after 3 minutes of inactivity. Your saved
+                    answers have been scored.
+                  </p>
+                </div>
+              </Alert>
+            )}
+
             {/* Score Gauge vs Mastery Threshold */}
             <div className="space-y-2 rounded-xl border border-border bg-secondary/35 p-4">
               <div className="flex items-baseline justify-between">
@@ -661,8 +730,29 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
           <div className="rounded-lg border border-border bg-secondary px-3 py-1.5 text-xs sm:text-sm font-semibold tabular-nums text-foreground">
             {session.answeredCount} / {session.totalQuestions} saved
           </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => setExitDialogOpen(true)}
+            disabled={finishingEarly || exitingQuiz}
+            className="text-muted-foreground hover:text-destructive hover:border-destructive/40"
+          >
+            <LogOut className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Exit Quiz</span>
+          </Button>
         </div>
       </div>
+
+      {showInactivityWarning && (
+        <Alert variant="warning" className="flex items-center gap-2.5 text-xs">
+          <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700" />
+          <span>
+            No activity detected. This quiz will end automatically in{" "}
+            <strong className="tabular-nums">{inactivitySeconds}s</strong>.
+          </span>
+        </Alert>
+      )}
 
       {/* Question Card */}
       {currentQuestion && (
@@ -843,6 +933,44 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
           </div>
         </CardContent>
       </Card>
+
+      <Dialog open={exitDialogOpen} onOpenChange={setExitDialogOpen}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Exit Quiz?</DialogTitle>
+            <DialogDescription>
+              Exiting now will end this attempt and score your{" "}
+              <strong className="text-foreground">
+                {session.answeredCount} of {session.totalQuestions}
+              </strong>{" "}
+              saved answer{session.answeredCount === 1 ? "" : "s"}.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setExitDialogOpen(false)}
+              disabled={exitingQuiz}
+            >
+              Stay in Quiz
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              onClick={handleExitQuiz}
+              disabled={exitingQuiz}
+            >
+              {exitingQuiz ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <LogOut className="h-4 w-4" />
+              )}
+              {exitingQuiz ? "Exiting..." : "End & Exit Quiz"}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

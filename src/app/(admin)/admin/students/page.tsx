@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useState } from "react";
 import { Search, Eye, ShieldCheck, UserCheck, UserX, Users, Loader2 } from "lucide-react";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -17,40 +17,14 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { formatDuration, formatPercent } from "@/lib/utils/format";
+import {
+  useAdminStudentDetailQuery,
+  useAdminStudentsQuery,
+  useToggleStudentStatusMutation,
+  type AdminStudentRowDTO,
+} from "@/hooks/queries/useAdminQueries";
 
-interface StudentRow {
-  id: string;
-  email: string;
-  full_name: string;
-  is_active: boolean;
-  last_active_at: string | null;
-  created_at: string;
-  masteredTopicsCount: number;
-  completedAttemptsCount: number;
-  latestAverageScore: number | null;
-  totalStudySeconds: number;
-}
-
-interface StudentDetail {
-  student: StudentRow;
-  unlocks: {
-    id: string;
-    unlock_source: string;
-    unlocked_at: string;
-    topics: { title?: string } | null;
-    subjects: { title?: string } | null;
-  }[];
-  attempts: {
-    id: string;
-    attempt_number: number;
-    status: string;
-    score_percentage: number;
-    is_qualified: boolean;
-    active_duration_seconds: number;
-    started_at: string;
-    topics: { title?: string } | null;
-  }[];
-}
+type StudentRow = AdminStudentRowDTO;
 
 function getInitials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -62,66 +36,34 @@ function getInitials(name: string): string {
 export default function AdminStudentsPage() {
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
-  const [students, setStudents] = useState<StudentRow[]>([]);
-  const [loading, setLoading] = useState(true);
   const [togglingId, setTogglingId] = useState<string | null>(null);
-  const [selectedDetail, setSelectedDetail] = useState<StudentDetail | null>(null);
+  const [selectedStudentId, setSelectedStudentId] = useState<string | null>(null);
   const [detailOpen, setDetailOpen] = useState(false);
 
-  const loadStudents = useCallback(async () => {
-    setLoading(true);
-    const params = new URLSearchParams();
-    if (query.trim()) params.set("q", query.trim());
-    if (statusFilter) params.set("status", statusFilter);
-    const res = await fetch(`/api/admin/students?${params.toString()}`);
-    const data = await res.json();
-    setStudents(data.students ?? []);
-    setLoading(false);
-  }, [query, statusFilter]);
+  const studentsQuery = useAdminStudentsQuery(query, statusFilter);
+  const detailQuery = useAdminStudentDetailQuery(selectedStudentId, detailOpen);
+  const toggleMutation = useToggleStudentStatusMutation();
 
-  useEffect(() => {
-    let active = true;
-    const params = new URLSearchParams();
-    if (query.trim()) params.set("q", query.trim());
-    if (statusFilter) params.set("status", statusFilter);
-    fetch(`/api/admin/students?${params.toString()}`)
-      .then((res) => res.json())
-      .then((data) => {
-        if (!active) return;
-        setStudents(data.students ?? []);
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [query, statusFilter]);
+  const students = studentsQuery.data?.students ?? [];
+  const loading = studentsQuery.isLoading;
+  const selectedDetail = detailQuery.data ?? null;
 
   async function toggleStatus(student: StudentRow) {
     setTogglingId(student.id);
     try {
-      await fetch(`/api/admin/students/${student.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          isActive: !student.is_active,
-          reason: student.is_active ? "Admin deactivated account" : "Admin reactivated account",
-        }),
+      await toggleMutation.mutateAsync({
+        studentId: student.id,
+        isActive: !student.is_active,
+        reason: student.is_active ? "Admin deactivated account" : "Admin reactivated account",
       });
-      await loadStudents();
     } finally {
       setTogglingId(null);
     }
   }
 
-  async function inspectStudent(id: string) {
-    const res = await fetch(`/api/admin/students/${id}`);
-    const data = await res.json();
-    if (res.ok) {
-      setSelectedDetail(data);
-      setDetailOpen(true);
-    }
+  function inspectStudent(id: string) {
+    setSelectedStudentId(id);
+    setDetailOpen(true);
   }
 
   return (

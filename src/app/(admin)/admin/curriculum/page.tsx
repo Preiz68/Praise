@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import {
   Plus,
@@ -31,52 +31,19 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-
-interface SubjectItem {
-  id: string;
-  title: string;
-  is_archived?: boolean;
-}
-
-interface TopicItem {
-  id: string;
-  subject_id: string;
-  title: string;
-  is_archived?: boolean;
-}
-
-interface QuestionSetItem {
-  id: string;
-  topic_id: string;
-  title: string;
-  is_active: boolean;
-  is_published: boolean;
-}
-
-interface QuestionRow {
-  id: string;
-  question_set_id: string;
-  subject_id?: string | null;
-  topic_id?: string | null;
-  subject_title?: string | null;
-  topic_title?: string | null;
-  question_set_title?: string | null;
-  question_type: string;
-  prompt_markdown: string;
-  difficulty: string;
-  marks?: number;
-  status: string;
-  created_at?: string;
-}
+import {
+  useAdminQuestionSetsQuery,
+  useAdminQuestionsQuery,
+  useAdminSubjectsQuery,
+  useAdminTopicsQuery,
+  useBulkQuestionActionMutation,
+  useCreateQuestionSetMutation,
+  useDeleteQuestionMutation,
+} from "@/hooks/queries/useAdminQueries";
 
 const PAGE_SIZE = 25;
 
 export default function AdminQuestionBankStudioPage() {
-  const [subjects, setSubjects] = useState<SubjectItem[]>([]);
-  const [topics, setTopics] = useState<TopicItem[]>([]);
-  const [questionSets, setQuestionSets] = useState<QuestionSetItem[]>([]);
-  const [allSets, setAllSets] = useState<QuestionSetItem[]>([]);
-
   // Filters
   const [subjectId, setSubjectId] = useState("");
   const [topicId, setTopicId] = useState("");
@@ -86,10 +53,6 @@ export default function AdminQuestionBankStudioPage() {
   const [difficultyFilter, setDifficultyFilter] = useState("all");
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(0);
-
-  const [questions, setQuestions] = useState<QuestionRow[]>([]);
-  const [totalQuestions, setTotalQuestions] = useState(0);
-  const [loading, setLoading] = useState(true);
 
   // Selection & Editor
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -103,115 +66,36 @@ export default function AdminQuestionBankStudioPage() {
     null
   );
 
-  useEffect(() => {
-    Promise.all([
-      fetch("/api/admin/subjects").then((r) => r.json()),
-      fetch("/api/admin/question-sets").then((r) => r.json()),
-    ]).then(([subData, setData]) => {
-      setSubjects(subData.subjects ?? []);
-      setAllSets(setData.questionSets ?? []);
-    });
-  }, []);
-
-  useEffect(() => {
-    if (!subjectId) return;
-    let active = true;
-    fetch(`/api/admin/topics?subjectId=${subjectId}`)
-      .then((r) => r.json())
-      .then((data) => {
-        if (!active) return;
-        setTopics(data.topics ?? []);
-        setTopicId("");
-      });
-    return () => {
-      active = false;
-    };
-  }, [subjectId]);
-
-  useEffect(() => {
-    if (!topicId) return;
-    let active = true;
-    fetch(`/api/admin/question-sets?topicId=${topicId}`)
-      .then((r) => r.json())
-      .then((data) => {
-        if (!active) return;
-        const list = (data.questionSets ?? []) as QuestionSetItem[];
-        setQuestionSets(list);
-        setQuestionSetId("");
-      });
-    return () => {
-      active = false;
-    };
-  }, [topicId]);
-
-  const loadQuestions = useCallback(async () => {
-    setLoading(true);
-    try {
-      const params = new URLSearchParams();
-      if (subjectId) params.set("subjectId", subjectId);
-      if (topicId) params.set("topicId", topicId);
-      if (questionSetId) params.set("questionSetId", questionSetId);
-      if (questionType !== "all") params.set("questionType", questionType);
-      if (statusFilter !== "all") params.set("status", statusFilter);
-      if (difficultyFilter !== "all") params.set("difficulty", difficultyFilter);
-      if (search.trim()) params.set("search", search.trim());
-      params.set("limit", String(PAGE_SIZE));
-      params.set("offset", String(page * PAGE_SIZE));
-
-      const res = await fetch(`/api/admin/questions?${params.toString()}`);
-      const data = await res.json();
-      setQuestions(data.questions ?? []);
-      setTotalQuestions(Number(data.total ?? 0));
-    } finally {
-      setLoading(false);
-    }
-  }, [
-    subjectId,
-    topicId,
-    questionSetId,
+  const subjectsQuery = useAdminSubjectsQuery(false);
+  const allSetsQuery = useAdminQuestionSetsQuery(undefined);
+  const topicsQuery = useAdminTopicsQuery(subjectId);
+  const questionSetsQuery = useAdminQuestionSetsQuery(topicId, Boolean(topicId));
+  const questionsQuery = useAdminQuestionsQuery({
+    subjectId: subjectId || undefined,
+    topicId: topicId || undefined,
+    questionSetId: questionSetId || undefined,
     questionType,
-    statusFilter,
-    difficultyFilter,
+    status: statusFilter,
+    difficulty: difficultyFilter,
     search,
-    page,
-  ]);
+    limit: PAGE_SIZE,
+    offset: page * PAGE_SIZE,
+  });
 
-  useEffect(() => {
-    let active = true;
-    const params = new URLSearchParams();
-    if (subjectId) params.set("subjectId", subjectId);
-    if (topicId) params.set("topicId", topicId);
-    if (questionSetId) params.set("questionSetId", questionSetId);
-    if (questionType !== "all") params.set("questionType", questionType);
-    if (statusFilter !== "all") params.set("status", statusFilter);
-    if (difficultyFilter !== "all") params.set("difficulty", difficultyFilter);
-    if (search.trim()) params.set("search", search.trim());
-    params.set("limit", String(PAGE_SIZE));
-    params.set("offset", String(page * PAGE_SIZE));
+  const deleteMutation = useDeleteQuestionMutation();
+  const bulkMutation = useBulkQuestionActionMutation();
+  const createSetMutation = useCreateQuestionSetMutation();
 
-    fetch(`/api/admin/questions?${params.toString()}`)
-      .then((r) => r.json())
-      .then((data) => {
-        if (!active) return;
-        setQuestions(data.questions ?? []);
-        setTotalQuestions(Number(data.total ?? 0));
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [
-    subjectId,
-    topicId,
-    questionSetId,
-    questionType,
-    statusFilter,
-    difficultyFilter,
-    search,
-    page,
-  ]);
+  const subjects = subjectsQuery.data?.subjects ?? [];
+  const allSets = useMemo(() => allSetsQuery.data?.questionSets ?? [], [allSetsQuery.data]);
+  const topics = subjectId ? (topicsQuery.data?.topics ?? []) : [];
+  const questionSets = useMemo(
+    () => (topicId ? (questionSetsQuery.data?.questionSets ?? []) : []),
+    [topicId, questionSetsQuery.data]
+  );
+  const questions = questionsQuery.data?.questions ?? [];
+  const totalQuestions = Number(questionsQuery.data?.total ?? 0);
+  const loading = questionsQuery.isLoading;
 
   async function runBulkAction(
     action: "move" | "set_difficulty" | "set_marks" | "set_status" | "duplicate" | "delete",
@@ -219,56 +103,45 @@ export default function AdminQuestionBankStudioPage() {
   ) {
     if (selectedIds.size === 0) return;
     setFeedback(null);
-    const res = await fetch("/api/admin/questions/bulk-action", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
+    try {
+      const data = await bulkMutation.mutateAsync({
         questionIds: Array.from(selectedIds),
         action,
         ...extra,
-      }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      setFeedback({ type: "destructive", text: data.error ?? "Bulk action failed." });
-      return;
-    }
-    setSelectedIds(new Set());
-    setMoveModalOpen(false);
-    if (action === "delete") {
-      const deletedCount = Number(data.deletedCount ?? 0);
-      const archivedCount = Number(data.archivedCount ?? 0);
-      const parts: string[] = [];
-      if (deletedCount > 0) parts.push(`Deleted ${deletedCount} question(s)`);
-      if (archivedCount > 0) {
-        parts.push(`archived ${archivedCount} question(s) with existing student responses`);
+      });
+      setSelectedIds(new Set());
+      setMoveModalOpen(false);
+      if (action === "delete") {
+        const deletedCount = Number(data.deletedCount ?? 0);
+        const archivedCount = Number(data.archivedCount ?? 0);
+        const parts: string[] = [];
+        if (deletedCount > 0) parts.push(`Deleted ${deletedCount} question(s)`);
+        if (archivedCount > 0) {
+          parts.push(`archived ${archivedCount} question(s) with existing student responses`);
+        }
+        setFeedback({
+          type: "success",
+          text: parts.length > 0 ? `${parts.join(", ")}.` : `Updated ${data.affectedCount} question(s).`,
+        });
+      } else {
+        setFeedback({
+          type: "success",
+          text: `Updated ${data.affectedCount} question(s).`,
+        });
       }
+    } catch (err) {
       setFeedback({
-        type: "success",
-        text: parts.length > 0 ? `${parts.join(", ")}.` : `Updated ${data.affectedCount} question(s).`,
-      });
-    } else {
-      setFeedback({
-        type: "success",
-        text: `Updated ${data.affectedCount} question(s).`,
+        type: "destructive",
+        text: err instanceof Error ? err.message : "Bulk action failed.",
       });
     }
-    loadQuestions();
   }
 
   async function deleteSingleQuestion(id: string) {
     setFeedback(null);
     setDeletingId(id);
     try {
-      const res = await fetch(`/api/admin/questions/${id}`, { method: "DELETE" });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        setFeedback({
-          type: "destructive",
-          text: data.error ?? "Failed to delete question.",
-        });
-        return;
-      }
+      const data = await deleteMutation.mutateAsync(id);
       setSelectedIds((prev) => {
         if (!prev.has(id)) return prev;
         const next = new Set(prev);
@@ -281,11 +154,10 @@ export default function AdminQuestionBankStudioPage() {
           ? "Question archived (it already has student responses, so it cannot be permanently deleted)."
           : "Question permanently deleted.",
       });
-      await loadQuestions();
-    } catch {
+    } catch (err) {
       setFeedback({
         type: "destructive",
-        text: "Network error while deleting question.",
+        text: err instanceof Error ? err.message : "Failed to delete question.",
       });
     } finally {
       setDeletingId(null);
@@ -295,22 +167,21 @@ export default function AdminQuestionBankStudioPage() {
   async function createQuickSet(e: React.FormEvent) {
     e.preventDefault();
     if (!topicId || !newSetTitle.trim()) return;
-    const res = await fetch("/api/admin/question-sets", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
+    try {
+      const data = await createSetMutation.mutateAsync({
         topicId,
         title: newSetTitle.trim(),
         isActive: true,
-        isPublished: true,
-      }),
-    });
-    const data = await res.json();
-    if (res.ok && data.questionSet) {
-      setNewSetTitle("");
-      setQuestionSets((prev) => [...prev, data.questionSet]);
-      setAllSets((prev) => [...prev, data.questionSet]);
-      setQuestionSetId(data.questionSet.id);
+      });
+      if (data.questionSet) {
+        setNewSetTitle("");
+        setQuestionSetId(data.questionSet.id);
+      }
+    } catch (err) {
+      setFeedback({
+        type: "destructive",
+        text: err instanceof Error ? err.message : "Failed to create question set.",
+      });
     }
   }
 
@@ -417,6 +288,8 @@ export default function AdminQuestionBankStudioPage() {
               value={subjectId}
               onChange={(e) => {
                 setSubjectId(e.target.value);
+                setTopicId("");
+                setQuestionSetId("");
                 setPage(0);
               }}
             >
@@ -435,6 +308,7 @@ export default function AdminQuestionBankStudioPage() {
               disabled={!subjectId}
               onChange={(e) => {
                 setTopicId(e.target.value);
+                setQuestionSetId("");
                 setPage(0);
               }}
             >
@@ -701,12 +575,10 @@ export default function AdminQuestionBankStudioPage() {
                     variant="ghost"
                     aria-label="Duplicate question"
                     onClick={async () => {
-                      await fetch("/api/admin/questions/bulk-action", {
-                        method: "POST",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({ questionIds: [q.id], action: "duplicate" }),
+                      await bulkMutation.mutateAsync({
+                        questionIds: [q.id],
+                        action: "duplicate",
                       });
-                      loadQuestions();
                     }}
                   >
                     <Copy className="h-3.5 w-3.5" />
@@ -800,7 +672,7 @@ export default function AdminQuestionBankStudioPage() {
         setIdFieldName="questionSetId"
         targetSetId={targetSetForCreate}
         questionId={editingQuestionId}
-        onSaved={loadQuestions}
+        onSaved={() => {}}
       />
     </div>
   );

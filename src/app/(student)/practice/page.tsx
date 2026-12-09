@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useRef, useState } from "react";
+import React, { useCallback, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   Sparkles,
@@ -11,6 +11,7 @@ import {
   RotateCcw,
   Loader2,
   Info,
+  AlertTriangle,
 } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -21,6 +22,7 @@ import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { QuestionRenderer } from "@/components/assessment/QuestionRenderer";
 import { useActiveHeartbeat } from "@/hooks/useActiveHeartbeat";
+import { useInactivityTimeout } from "@/hooks/useInactivityTimeout";
 import { useQuestionAnswerState } from "@/hooks/useQuestionAnswerState";
 import {
   platformQueryKeys,
@@ -89,12 +91,25 @@ export default function PracticePage() {
   const [error, setError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [inactivityEnded, setInactivityEnded] = useState(false);
 
   const questionStartRef = useRef(0);
   const idempotencyKeyRef = useRef("");
 
+  const isPracticeActive = Boolean(session && session.status === "in_progress");
+
+  const handlePracticeInactivity = useCallback(() => {
+    setInactivityEnded(true);
+    setSession((prev) => (prev ? { ...prev, status: "completed" } : null));
+  }, []);
+
+  const { secondsRemaining: inactivitySeconds, showInactivityWarning } = useInactivityTimeout({
+    enabled: isPracticeActive,
+    onTimeout: handlePracticeInactivity,
+  });
+
   useActiveHeartbeat({
-    enabled: Boolean(session && session.status === "in_progress"),
+    enabled: isPracticeActive,
     subjectId: effectiveSubjectId || null,
     topicId: selectedTopicId || null,
     practiceAttemptId: session?.attemptId ?? null,
@@ -118,6 +133,7 @@ export default function PracticePage() {
       setSession(data);
       setCurrentIndex(0);
       setFeedback(null);
+      setInactivityEnded(false);
       resetAnswerInputs();
       questionStartRef.current = Date.now();
       idempotencyKeyRef.current = crypto.randomUUID();
@@ -350,7 +366,15 @@ export default function PracticePage() {
               {session.totalQuestions})
             </CardDescription>
           </CardHeader>
-          <CardContent className="flex gap-3">
+          <CardContent className="space-y-4">
+            {inactivityEnded && (
+              <Alert variant="warning" className="flex items-start gap-2.5 text-xs">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+                <span>
+                  This practice session ended automatically after 3 minutes of inactivity.
+                </span>
+              </Alert>
+            )}
             <Button onClick={() => setSession(null)}>
               <RotateCcw className="h-4 w-4" />
               New Practice Session
@@ -371,6 +395,15 @@ export default function PracticePage() {
             <Progress value={Math.round((session.answeredCount / session.totalQuestions) * 100)} />
           </CardHeader>
           <CardContent className="space-y-5">
+            {showInactivityWarning && (
+              <Alert variant="warning" className="flex items-center gap-2.5 text-xs">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700" />
+                <span>
+                  No activity detected. Practice will end automatically in{" "}
+                  <strong className="tabular-nums">{inactivitySeconds}s</strong>.
+                </span>
+              </Alert>
+            )}
             {session.questions[currentIndex] && (
               <QuestionRenderer
                 question={session.questions[currentIndex]}
