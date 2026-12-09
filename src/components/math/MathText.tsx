@@ -39,8 +39,8 @@ export function MathText({ text, className }: MathTextProps) {
               key={idx}
               className={
                 seg.type === "block"
-                  ? "my-2 block max-w-full overflow-x-auto overflow-y-hidden py-1"
-                  : "inline-block max-w-full overflow-x-auto align-middle"
+                  ? "no-scrollbar my-2 block max-w-full overflow-x-auto overflow-y-hidden py-1"
+                  : "no-scrollbar inline-block max-w-full overflow-x-auto overflow-y-hidden py-0.5 align-middle"
               }
               dangerouslySetInnerHTML={{ __html: html }}
             />

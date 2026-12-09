@@ -6,7 +6,6 @@ import {
   ArrowLeft,
   ArrowRight,
   CheckCircle2,
-  XCircle,
   Clock,
   RotateCcw,
   Award,
@@ -14,16 +13,18 @@ import {
   Unlock,
   Target,
   CornerDownLeft,
+  SkipForward,
+  Check,
+  Flag,
 } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Progress } from "@/components/ui/progress";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
+import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   AnimatedQuestionTransition,
-  AnimatedScoreValue,
   FadeSlideIn,
 } from "@/components/motion/MotionPrimitives";
 import { QuestionRenderer } from "@/components/assessment/QuestionRenderer";
@@ -84,7 +85,9 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [remainingSeconds, setRemainingSeconds] = useState<number | null>(null);
   const [questionElapsedSeconds, setQuestionElapsedSeconds] = useState(0);
-  const [outcomeByQuestionId, setOutcomeByQuestionId] = useState<Record<string, boolean>>({});
+  const [answeredQuestionIds, setAnsweredQuestionIds] = useState<Set<string>>(() => new Set());
+  const [skippedQuestionIds, setSkippedQuestionIds] = useState<Set<string>>(() => new Set());
+  const [finishingEarly, setFinishingEarly] = useState(false);
   const clockOffsetRef = useRef<number>(0);
   const expireTriggeredRef = useRef<boolean>(false);
   const questionStartRef = useRef<number>(0);
@@ -110,13 +113,10 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
         setRemainingSeconds(null);
       }
 
-      const outcomes: Record<string, boolean> = {};
-      for (const r of data.responses ?? []) {
-        outcomes[r.questionId] = r.isCorrect;
-      }
-      setOutcomeByQuestionId(outcomes);
-
       const answeredSet = new Set((data.responses ?? []).map((r) => r.questionId));
+      setAnsweredQuestionIds(answeredSet);
+      setSkippedQuestionIds(new Set());
+
       const firstUnanswered = (data.questions ?? []).findIndex((q) => !answeredSet.has(q.id));
       setCurrentIndex(firstUnanswered >= 0 ? firstUnanswered : 0);
       resetAnswerInputs();
@@ -232,12 +232,37 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
     idempotencyKeyRef.current = crypto.randomUUID();
   }, [resetAnswerInputs]);
 
+  const goToQuestion = useCallback(
+    (nextIndex: number) => {
+      if (!session || nextIndex < 0 || nextIndex >= session.questions.length) return;
+      setCurrentIndex(nextIndex);
+      resetInputs();
+    },
+    [session, resetInputs]
+  );
+
+  const findNextUnansweredIndex = useCallback(
+    (fromIndex: number, answeredSet: ReadonlySet<string>) => {
+      if (!session) return -1;
+      for (let i = fromIndex + 1; i < session.questions.length; i++) {
+        if (!answeredSet.has(session.questions[i]!.id)) return i;
+      }
+      for (let i = 0; i < fromIndex; i++) {
+        if (!answeredSet.has(session.questions[i]!.id)) return i;
+      }
+      return -1;
+    },
+    [session]
+  );
+
   const handleVerifySubmit = useCallback(async () => {
-    if (!session || !currentQuestion || submitting || lastFeedback) return;
+    if (!session || !currentQuestion || submitting || answeredQuestionIds.has(currentQuestion.id)) {
+      return;
+    }
 
     const payload = getPayloadForQuestion(currentQuestion);
     if (!payload) {
-      setSubmitError("Please provide an answer before submitting.");
+      setSubmitError("Please provide an answer before submitting, or click Skip.");
       return;
     }
 
@@ -259,11 +284,15 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
         }
       );
 
-      setLastFeedback(result);
-      setOutcomeByQuestionId((prev) => ({
-        ...prev,
-        [currentQuestion.id]: result.isCorrect,
-      }));
+      const nextAnswered = new Set(answeredQuestionIds);
+      nextAnswered.add(currentQuestion.id);
+      setAnsweredQuestionIds(nextAnswered);
+      setSkippedQuestionIds((prev) => {
+        const next = new Set(prev);
+        next.delete(currentQuestion.id);
+        return next;
+      });
+
       setSession((prev) =>
         prev
           ? {
@@ -276,24 +305,93 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
             }
           : prev
       );
+
+      if (result.completed) {
+        setLastFeedback(result);
+      } else {
+        const nextIdx = findNextUnansweredIndex(currentIndex, nextAnswered);
+        if (nextIdx >= 0) {
+          goToQuestion(nextIdx);
+        } else {
+          resetInputs();
+        }
+      }
     } catch (err) {
       setSubmitError(
         err instanceof Error
           ? err.message
-          : "Network error while verifying answer. Your progress is safe; please retry."
+          : "Network error while saving answer. Your progress is safe; please retry."
       );
     } finally {
       setSubmitting(false);
     }
-  }, [session, currentQuestion, submitting, lastFeedback, getPayloadForQuestion]);
+  }, [
+    session,
+    currentQuestion,
+    submitting,
+    answeredQuestionIds,
+    getPayloadForQuestion,
+    findNextUnansweredIndex,
+    currentIndex,
+    goToQuestion,
+    resetInputs,
+  ]);
 
-  const handleNextQuestion = useCallback(() => {
-    if (!session) return;
-    if (currentIndex + 1 < session.questions.length) {
-      setCurrentIndex((prev) => prev + 1);
-      resetInputs();
+  const handleSkipQuestion = useCallback(() => {
+    if (!session || !currentQuestion || submitting) return;
+    if (!answeredQuestionIds.has(currentQuestion.id)) {
+      setSkippedQuestionIds((prev) => {
+        const next = new Set(prev);
+        next.add(currentQuestion.id);
+        return next;
+      });
     }
-  }, [session, currentIndex, resetInputs]);
+    const nextUnanswered = findNextUnansweredIndex(currentIndex, answeredQuestionIds);
+    if (nextUnanswered >= 0 && nextUnanswered !== currentIndex) {
+      goToQuestion(nextUnanswered);
+    } else if (currentIndex + 1 < session.questions.length) {
+      goToQuestion(currentIndex + 1);
+    } else {
+      goToQuestion(0);
+    }
+  }, [
+    session,
+    currentQuestion,
+    submitting,
+    answeredQuestionIds,
+    findNextUnansweredIndex,
+    currentIndex,
+    goToQuestion,
+  ]);
+
+  const handleFinishEarly = useCallback(async () => {
+    if (!session || finishingEarly) return;
+    setFinishingEarly(true);
+    setSubmitError(null);
+    try {
+      const res = await apiFetch<AnswerVerificationResult>(
+        `/api/assessments/${session.attemptId}/finish`,
+        { method: "POST" }
+      );
+      setSession((prev) =>
+        prev
+          ? {
+              ...prev,
+              status: "completed",
+              answeredCount: res.answeredCount,
+              correctCount: res.correctCount,
+              incorrectCount: res.incorrectCount,
+              scorePercentage: res.scorePercentage,
+            }
+          : null
+      );
+      setLastFeedback(res);
+    } catch (err) {
+      setSubmitError(err instanceof Error ? err.message : "Unable to finish assessment.");
+    } finally {
+      setFinishingEarly(false);
+    }
+  }, [session, finishingEarly]);
 
   // Keyboard shortcuts for fast, accessible MCQ selection & progression
   useEffect(() => {
@@ -307,17 +405,20 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
         target?.isContentEditable;
 
       if (e.key === "Enter" && !isTyping) {
-        if (lastFeedback) {
-          e.preventDefault();
-          handleNextQuestion();
-        } else if (!submitting && currentQuestion?.question_type === "mcq" && selectedOptionId) {
+        if (!submitting && currentQuestion?.question_type === "mcq" && selectedOptionId) {
           e.preventDefault();
           handleVerifySubmit();
         }
         return;
       }
 
-      if (!isTyping && !lastFeedback && !submitting && currentQuestion?.question_type === "mcq") {
+      if (
+        !isTyping &&
+        currentQuestion &&
+        !answeredQuestionIds.has(currentQuestion.id) &&
+        !submitting &&
+        currentQuestion.question_type === "mcq"
+      ) {
         const key = e.key.toUpperCase();
         const byLabel = currentQuestion.options.find((o) => o.option_label.toUpperCase() === key);
         if (byLabel) {
@@ -339,11 +440,10 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
     session,
     isCompleted,
     currentQuestion,
-    lastFeedback,
     submitting,
     selectedOptionId,
+    answeredQuestionIds,
     setSelectedOptionId,
-    handleNextQuestion,
     handleVerifySubmit,
   ]);
 
@@ -510,12 +610,11 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
     );
   }
 
-  const progressPercent = Math.round((session.answeredCount / session.totalQuestions) * 100);
-  const scoreMeetsTarget = session.scorePercentage >= threshold;
+  const isCurrentAnswered = currentQuestion ? answeredQuestionIds.has(currentQuestion.id) : false;
 
   return (
     <div className="mx-auto max-w-3xl space-y-5">
-      {/* Sticky Top Status Bar */}
+      {/* Sticky Top Status Bar (no live score/correctness shown until completion) */}
       <div className="sticky top-2 z-20 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border/90 bg-card/95 px-5 py-3.5 shadow-[var(--shadow-surface)] backdrop-blur-md">
         <div className="min-w-0">
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
@@ -537,7 +636,7 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
         <div className="flex items-center gap-2.5 text-sm">
           <div className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-border/80 bg-secondary/60 px-2.5 py-1.5 text-xs font-medium text-muted-foreground">
             <Target className="h-3.5 w-3.5 text-primary" />
-            <span>≥ {threshold}%</span>
+            <span>≥ {threshold}% · Equal marks</span>
           </div>
           <div
             className={cn(
@@ -559,73 +658,10 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
                 : formatDuration(elapsedSeconds)}
             </span>
           </div>
-          <div
-            className={cn(
-              "rounded-lg border px-3 py-1.5 text-xs sm:text-sm font-semibold tabular-nums transition-colors",
-              session.answeredCount === 0
-                ? "border-border bg-secondary text-foreground"
-                : scoreMeetsTarget
-                  ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-                  : "border-amber-200 bg-amber-50 text-amber-800"
-            )}
-          >
-            Score: <AnimatedScoreValue value={formatPercent(session.scorePercentage)} />
+          <div className="rounded-lg border border-border bg-secondary px-3 py-1.5 text-xs sm:text-sm font-semibold tabular-nums text-foreground">
+            {session.answeredCount} / {session.totalQuestions} saved
           </div>
         </div>
-      </div>
-
-      {/* Progress Indicator + Segmented Question Tracker */}
-      <div className="space-y-2.5">
-        <div className="flex items-center justify-between text-xs font-medium text-muted-foreground">
-          <span className="tabular-nums">
-            Question <strong className="text-foreground">{currentIndex + 1}</strong> of{" "}
-            {session.totalQuestions}
-            {currentQuestion?.allocated_seconds ? (
-              <span
-                className={cn(
-                  "ml-2 inline-flex items-center rounded-md px-1.5 py-0.5 text-[11px]",
-                  questionElapsedSeconds > currentQuestion.allocated_seconds
-                    ? "bg-amber-100 text-amber-800"
-                    : "bg-secondary text-muted-foreground"
-                )}
-              >
-                Target {currentQuestion.allocated_seconds}s · {questionElapsedSeconds}s
-              </span>
-            ) : null}
-          </span>
-          <span className="tabular-nums">
-            <span className="text-emerald-700">{session.correctCount} correct</span>
-            {" · "}
-            <span className="text-red-700">{session.incorrectCount} incorrect</span>
-          </span>
-        </div>
-
-        {session.questions.length <= 25 ? (
-          <div className="flex gap-1.5" aria-label="Question progress tracker">
-            {session.questions.map((q, idx) => {
-              const outcome = outcomeByQuestionId[q.id];
-              const isCurrent = idx === currentIndex;
-              return (
-                <div
-                  key={q.id}
-                  title={`Question ${idx + 1}`}
-                  className={cn(
-                    "h-2 flex-1 rounded-full transition-all duration-300",
-                    outcome === true
-                      ? "bg-emerald-500"
-                      : outcome === false
-                        ? "bg-red-500"
-                        : isCurrent
-                          ? "bg-primary ring-2 ring-primary/25"
-                          : "bg-slate-200/90"
-                  )}
-                />
-              );
-            })}
-          </div>
-        ) : (
-          <Progress value={progressPercent} />
-        )}
       </div>
 
       {/* Question Card */}
@@ -633,9 +669,28 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
         <AnimatedQuestionTransition questionKey={currentQuestion.id}>
           <Card className="shadow-[var(--shadow-elevated)]">
             <CardContent className="space-y-6 pt-6">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-medium text-muted-foreground">
+                <span className="tabular-nums">
+                  Question <strong className="text-foreground">{currentIndex + 1}</strong> of{" "}
+                  {session.totalQuestions}
+                </span>
+                {currentQuestion.allocated_seconds ? (
+                  <span
+                    className={cn(
+                      "inline-flex items-center rounded-md px-2 py-0.5 text-[11px] tabular-nums",
+                      questionElapsedSeconds > currentQuestion.allocated_seconds
+                        ? "bg-amber-100 text-amber-800"
+                        : "bg-secondary text-muted-foreground"
+                    )}
+                  >
+                    Target {currentQuestion.allocated_seconds}s · {questionElapsedSeconds}s
+                  </span>
+                ) : null}
+              </div>
+
               <QuestionRenderer
                 question={currentQuestion}
-                disabled={submitting || Boolean(lastFeedback)}
+                disabled={submitting || isCurrentAnswered}
                 selectedOptionId={selectedOptionId}
                 onSelectOption={setSelectedOptionId}
                 textAnswer={textAnswer}
@@ -649,35 +704,18 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
 
               {submitError && <Alert variant="destructive">{submitError}</Alert>}
 
-              {/* RULE B: Immediate correct/incorrect feedback ONLY — NEVER reveal the correct answer */}
-              <div aria-live="polite">
-                {lastFeedback && (
-                  <Alert variant={lastFeedback.isCorrect ? "success" : "destructive"}>
-                    <div className="flex items-center justify-between gap-3">
-                      <div className="flex items-center gap-2 font-semibold">
-                        {lastFeedback.isCorrect ? (
-                          <>
-                            <CheckCircle2 className="h-5 w-5 text-emerald-700" />
-                            <span>Correct!</span>
-                          </>
-                        ) : (
-                          <>
-                            <XCircle className="h-5 w-5 text-red-700" />
-                            <span>Incorrect</span>
-                          </>
-                        )}
-                      </div>
-                      <span className="text-xs font-semibold tabular-nums">
-                        Current Score: {formatPercent(lastFeedback.scorePercentage)}
-                      </span>
-                    </div>
-                  </Alert>
-                )}
-              </div>
+              {isCurrentAnswered && (
+                <div className="flex items-center gap-2 rounded-xl border border-primary/25 bg-accent/45 px-3.5 py-2.5 text-xs font-medium text-foreground">
+                  <Check className="h-4 w-4 text-primary" />
+                  <span>
+                    Answer saved. Results will be revealed after you finish the assessment.
+                  </span>
+                </div>
+              )}
 
               <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/70 pt-4">
                 <p className="hidden sm:flex items-center gap-1.5 text-xs text-muted-foreground">
-                  {currentQuestion.question_type === "mcq" && !lastFeedback ? (
+                  {currentQuestion.question_type === "mcq" && !isCurrentAnswered ? (
                     <>
                       <span>Press</span>
                       <kbd className="rounded border border-border bg-secondary px-1.5 py-0.5 font-mono text-[10px]">
@@ -687,31 +725,63 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
                       <kbd className="inline-flex items-center gap-0.5 rounded border border-border bg-secondary px-1.5 py-0.5 font-mono text-[10px]">
                         Enter <CornerDownLeft className="h-2.5 w-2.5" />
                       </kbd>
-                      <span>to submit</span>
-                    </>
-                  ) : lastFeedback ? (
-                    <>
-                      <span>Press</span>
-                      <kbd className="inline-flex items-center gap-0.5 rounded border border-border bg-secondary px-1.5 py-0.5 font-mono text-[10px]">
-                        Enter <CornerDownLeft className="h-2.5 w-2.5" />
-                      </kbd>
-                      <span>for next question</span>
+                      <span>to save</span>
                     </>
                   ) : (
-                    <span>Press Enter to submit your response</span>
+                    <span>Use the numbered boxes below to jump between questions</span>
                   )}
                 </p>
 
-                <div className="ml-auto flex gap-3">
-                  {!lastFeedback ? (
+                <div className="ml-auto flex flex-wrap gap-2.5">
+                  {!isCurrentAnswered && (
+                    <Button
+                      type="button"
+                      size="lg"
+                      variant="outline"
+                      onClick={handleSkipQuestion}
+                      disabled={submitting || session.questions.length <= 1}
+                    >
+                      <SkipForward className="h-4 w-4" />
+                      Skip
+                    </Button>
+                  )}
+
+                  {!isCurrentAnswered ? (
                     <Button size="lg" onClick={handleVerifySubmit} disabled={submitting}>
                       {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
-                      {submitting ? "Verifying..." : "Submit & Verify"}
+                      {submitting ? "Saving..." : "Save & Next"}
                     </Button>
                   ) : (
-                    <Button size="lg" onClick={handleNextQuestion}>
+                    <Button
+                      size="lg"
+                      variant="outline"
+                      onClick={() => {
+                        const nextIdx = findNextUnansweredIndex(currentIndex, answeredQuestionIds);
+                        if (nextIdx >= 0) goToQuestion(nextIdx);
+                        else if (currentIndex + 1 < session.questions.length) {
+                          goToQuestion(currentIndex + 1);
+                        }
+                      }}
+                    >
                       Next Question
                       <ArrowRight className="h-4 w-4" />
+                    </Button>
+                  )}
+
+                  {session.answeredCount > 0 && session.answeredCount < session.totalQuestions && (
+                    <Button
+                      type="button"
+                      size="lg"
+                      variant="secondary"
+                      disabled={finishingEarly || submitting}
+                      onClick={handleFinishEarly}
+                    >
+                      {finishingEarly ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <Flag className="h-4 w-4" />
+                      )}
+                      Finish Assessment
                     </Button>
                   )}
                 </div>
@@ -720,6 +790,59 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
           </Card>
         </AnimatedQuestionTransition>
       )}
+
+      {/* Numbered Question Navigator Beneath Question Card */}
+      <Card className="border-border/80 bg-card/85">
+        <CardContent className="space-y-3 py-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+            <span className="font-semibold uppercase tracking-[0.05em] text-foreground">
+              Question Navigator
+            </span>
+            <div className="flex flex-wrap items-center gap-3 text-[11px]">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-sm bg-primary" /> Current
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-sm bg-emerald-600/20 border border-emerald-600/40" />{" "}
+                Answered
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-sm border border-dashed border-amber-500 bg-amber-50" />{" "}
+                Skipped
+              </span>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-2" role="navigation" aria-label="Question numbers">
+            {session.questions.map((q, idx) => {
+              const isCurrent = idx === currentIndex;
+              const isAnswered = answeredQuestionIds.has(q.id);
+              const isSkipped = !isAnswered && skippedQuestionIds.has(q.id);
+              return (
+                <button
+                  key={q.id}
+                  type="button"
+                  onClick={() => goToQuestion(idx)}
+                  aria-current={isCurrent ? "step" : undefined}
+                  aria-label={`Go to question ${idx + 1}${isAnswered ? " (answered)" : isSkipped ? " (skipped)" : ""}`}
+                  className={cn(
+                    "flex h-9 w-9 items-center justify-center rounded-lg border text-xs font-semibold tabular-nums transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    isCurrent
+                      ? "border-primary bg-primary text-primary-foreground shadow-xs ring-2 ring-primary/25"
+                      : isAnswered
+                        ? "border-emerald-600/35 bg-emerald-50 text-emerald-900 hover:bg-emerald-100"
+                        : isSkipped
+                          ? "border-dashed border-amber-500 bg-amber-50 text-amber-900 hover:bg-amber-100"
+                          : "border-border bg-card text-foreground hover:bg-secondary"
+                  )}
+                >
+                  {idx + 1}
+                </button>
+              );
+            })}
+          </div>
+        </CardContent>
+      </Card>
     </div>
   );
 }

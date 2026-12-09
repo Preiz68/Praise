@@ -98,6 +98,7 @@ export default function AdminQuestionBankStudioPage() {
   const [moveModalOpen, setMoveModalOpen] = useState(false);
   const [moveTargetSetId, setMoveTargetSetId] = useState("");
   const [newSetTitle, setNewSetTitle] = useState("");
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: "success" | "destructive"; text: string } | null>(
     null
   );
@@ -234,17 +235,60 @@ export default function AdminQuestionBankStudioPage() {
     }
     setSelectedIds(new Set());
     setMoveModalOpen(false);
-    setFeedback({
-      type: "success",
-      text: `Updated ${data.affectedCount} question(s).`,
-    });
+    if (action === "delete") {
+      const deletedCount = Number(data.deletedCount ?? 0);
+      const archivedCount = Number(data.archivedCount ?? 0);
+      const parts: string[] = [];
+      if (deletedCount > 0) parts.push(`Deleted ${deletedCount} question(s)`);
+      if (archivedCount > 0) {
+        parts.push(`archived ${archivedCount} question(s) with existing student responses`);
+      }
+      setFeedback({
+        type: "success",
+        text: parts.length > 0 ? `${parts.join(", ")}.` : `Updated ${data.affectedCount} question(s).`,
+      });
+    } else {
+      setFeedback({
+        type: "success",
+        text: `Updated ${data.affectedCount} question(s).`,
+      });
+    }
     loadQuestions();
   }
 
   async function deleteSingleQuestion(id: string) {
-    const res = await fetch(`/api/admin/questions/${id}`, { method: "DELETE" });
-    if (res.ok) {
-      loadQuestions();
+    setFeedback(null);
+    setDeletingId(id);
+    try {
+      const res = await fetch(`/api/admin/questions/${id}`, { method: "DELETE" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setFeedback({
+          type: "destructive",
+          text: data.error ?? "Failed to delete question.",
+        });
+        return;
+      }
+      setSelectedIds((prev) => {
+        if (!prev.has(id)) return prev;
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
+      setFeedback({
+        type: "success",
+        text: data.archived
+          ? "Question archived (it already has student responses, so it cannot be permanently deleted)."
+          : "Question permanently deleted.",
+      });
+      await loadQuestions();
+    } catch {
+      setFeedback({
+        type: "destructive",
+        text: "Network error while deleting question.",
+      });
+    } finally {
+      setDeletingId(null);
     }
   }
 
@@ -671,9 +715,14 @@ export default function AdminQuestionBankStudioPage() {
                     size="icon"
                     variant="ghost"
                     aria-label="Delete or archive question"
+                    disabled={deletingId === q.id}
                     onClick={() => deleteSingleQuestion(q.id)}
                   >
-                    <Trash2 className="h-3.5 w-3.5 text-destructive" />
+                    {deletingId === q.id ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />
+                    ) : (
+                      <Trash2 className="h-3.5 w-3.5 text-destructive" />
+                    )}
                   </Button>
                 </div>
               </div>

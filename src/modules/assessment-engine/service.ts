@@ -961,7 +961,8 @@ export async function getStudentCurriculumWithProgress(studentId: string) {
  */
 export async function expireAssessmentAttempt(
   studentId: string,
-  attemptId: string
+  attemptId: string,
+  allowEarlyFinish = false
 ): Promise<AnswerVerificationResult> {
   const db = getAdminDb();
 
@@ -995,7 +996,7 @@ export async function expireAssessmentAttempt(
     }
 
     const deadlineMs = attempt.deadline_at ? Date.parse(String(attempt.deadline_at)) : null;
-    if (deadlineMs && Date.now() + 1_000 < deadlineMs) {
+    if (!allowEarlyFinish && deadlineMs && Date.now() + 1_000 < deadlineMs) {
       throw Errors.unprocessable("Assessment deadline has not expired yet.");
     }
 

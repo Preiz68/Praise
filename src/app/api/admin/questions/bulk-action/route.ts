@@ -32,6 +32,9 @@ export const POST = createProtectedRoute(
     const now = new Date().toISOString();
     const ids = Array.from(new Set(body.questionIds));
 
+    let deletedCount = 0;
+    let archivedCount = 0;
+
     if (body.action === "move") {
       if (!body.targetQuestionSetId) {
         throw Errors.validation("targetQuestionSetId is required for move action");
@@ -154,6 +157,7 @@ export const POST = createProtectedRoute(
             status: "archived",
             updated_at: now,
           });
+          archivedCount++;
         } else {
           const batch = db.batch();
           batch.delete(db.collection("questions").doc(id));
@@ -164,6 +168,7 @@ export const POST = createProtectedRoute(
           for (const d of opts.docs) batch.delete(d.ref);
           for (const d of ans.docs) batch.delete(d.ref);
           await batch.commit();
+          deletedCount++;
         }
       }
     }
@@ -173,9 +178,9 @@ export const POST = createProtectedRoute(
       action: `questions.bulk_${body.action}`,
       targetType: "question",
       targetId: ids[0]!,
-      details: { count: ids.length, action: body.action },
+      details: { count: ids.length, action: body.action, deletedCount, archivedCount },
     });
 
-    return { ok: true, affectedCount: ids.length };
+    return { ok: true, affectedCount: ids.length, deletedCount, archivedCount };
   }
 );
