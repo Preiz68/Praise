@@ -1,6 +1,24 @@
-import { createProtectedRoute } from "@/lib/http/handler";
-import { startAssessmentSchema } from "@/lib/validation/schemas";
-import { startOrResumeTopicAssessment } from "@/modules/assessment-engine/service";
+import { createProtectedRoute, Errors } from "@/lib/http/handler";
+import { startAssessmentSchema, uuidSchema } from "@/lib/validation/schemas";
+import {
+  getAssessmentEntryState,
+  startOrResumeTopicAssessment,
+} from "@/modules/assessment-engine/service";
+
+export const GET = createProtectedRoute(
+  {
+    auth: "user",
+    routeName: "GET /api/assessments/start",
+    rateLimit: { keyPrefix: "assess-entry", maxRequests: 60, windowMs: 60_000 },
+  },
+  async ({ auth, request }) => {
+    const topicId = request.nextUrl.searchParams.get("topicId") ?? "";
+    if (!uuidSchema.safeParse(topicId).success) {
+      throw Errors.validation("Invalid topic ID");
+    }
+    return getAssessmentEntryState(auth.userId, topicId);
+  }
+);
 
 export const POST = createProtectedRoute(
   {
@@ -10,6 +28,6 @@ export const POST = createProtectedRoute(
     bodySchema: startAssessmentSchema,
   },
   async ({ auth, body }) => {
-    return startOrResumeTopicAssessment(auth.userId, body.topicId);
+    return startOrResumeTopicAssessment(auth.userId, body.topicId, body.questionCount);
   }
 );

@@ -290,3 +290,19 @@ export async function submitPracticeAnswer(params: {
     };
   });
 }
+
+export async function terminatePracticeAttempt(studentId: string, attemptId: string) {
+  const db = getAdminDb();
+  const attemptRef = db.collection("practice_attempts").doc(attemptId);
+  const snap = await attemptRef.get();
+  if (!snap.exists || snap.data()?.student_id !== studentId) {
+    throw Errors.notFound("Practice session not found", "ATTEMPT_NOT_FOUND");
+  }
+  if (snap.data()?.status === "in_progress") {
+    await attemptRef.update({
+      status: "abandoned",
+      terminated_at: new Date().toISOString(),
+    });
+  }
+  return { terminated: true };
+}

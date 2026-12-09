@@ -55,13 +55,6 @@ export function buildAnswerPayload(
   };
 }
 
-const DIFFICULTY_VARIANT: Record<string, "success" | "secondary" | "warning" | "destructive"> = {
-  easy: "success",
-  medium: "secondary",
-  hard: "warning",
-  very_hard: "destructive",
-};
-
 export function QuestionRenderer({
   question,
   disabled = false,
@@ -87,12 +80,6 @@ export function QuestionRenderer({
       <div className="flex flex-wrap items-center gap-2">
         <Badge variant="outline" className="capitalize">
           {question.question_type.replace("_", " ")}
-        </Badge>
-        <Badge
-          variant={DIFFICULTY_VARIANT[question.difficulty] ?? "secondary"}
-          className="uppercase"
-        >
-          {question.difficulty.replace("_", " ")}
         </Badge>
       </div>
 

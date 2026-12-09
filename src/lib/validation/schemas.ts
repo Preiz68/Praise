@@ -143,6 +143,7 @@ export const bulkImportQuestionsSchema = z.object({
 
 export const startAssessmentSchema = z.object({
   topicId: uuidSchema,
+  questionCount: z.number().int().min(30).max(100).optional(),
 });
 
 export const submitAnswerSchema = z.object({

@@ -14,6 +14,7 @@ export async function GET() {
     .get();
 
   const sorted = mapSnapDocs(snap.docs)
+    .filter((a) => a.status === "completed")
     .sort((a, b) => String(b.started_at ?? "").localeCompare(String(a.started_at ?? "")))
     .slice(0, 50);
 

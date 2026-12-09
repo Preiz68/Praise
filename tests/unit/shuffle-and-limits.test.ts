@@ -1,6 +1,21 @@
 import { describe, it, expect } from "vitest";
 import { shuffleArray, shuffleMcqOptions } from "@/lib/utils/shuffle";
-import { startPracticeSchema } from "@/lib/validation/schemas";
+import { startAssessmentSchema, startPracticeSchema } from "@/lib/validation/schemas";
+
+describe("startAssessmentSchema questionCount limits", () => {
+  const topicId = "11111111-1111-4111-8111-111111111111";
+
+  it("accepts omitted questionCount or values between 30 and 100", () => {
+    expect(startAssessmentSchema.safeParse({ topicId }).success).toBe(true);
+    expect(startAssessmentSchema.safeParse({ topicId, questionCount: 30 }).success).toBe(true);
+    expect(startAssessmentSchema.safeParse({ topicId, questionCount: 100 }).success).toBe(true);
+  });
+
+  it("rejects questionCount below 30 or above 100", () => {
+    expect(startAssessmentSchema.safeParse({ topicId, questionCount: 29 }).success).toBe(false);
+    expect(startAssessmentSchema.safeParse({ topicId, questionCount: 101 }).success).toBe(false);
+  });
+});
 
 describe("startPracticeSchema questionCount limits", () => {
   const validIds = {

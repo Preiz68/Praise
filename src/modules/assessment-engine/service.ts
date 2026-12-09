@@ -23,7 +23,11 @@ import type {
   TopicState,
 } from "@/types/domain";
 
-export async function startOrResumeTopicAssessment(studentId: string, topicId: string) {
+export async function startOrResumeTopicAssessment(
+  studentId: string,
+  topicId: string,
+  questionCount?: number
+) {
   const db = getAdminDb();
 
   const txResult = await db.runTransaction(async (tx) => {
@@ -224,8 +228,15 @@ export async function startOrResumeTopicAssessment(studentId: string, topicId: s
     }
 
     const isRetake = maxAttemptNum >= 1;
-    if (isRetake || topicData.assessment_config?.shuffle_questions) {
+    if (
+      isRetake ||
+      topicData.assessment_config?.shuffle_questions ||
+      (typeof questionCount === "number" && questionCount < orderedQIds.length)
+    ) {
       orderedQIds = shuffleArray(orderedQIds);
+    }
+    if (typeof questionCount === "number") {
+      orderedQIds = orderedQIds.slice(0, Math.min(questionCount, orderedQIds.length));
     }
 
     if (!unlockSnap.exists && isFirstTopic) {
@@ -1206,5 +1217,125 @@ export async function expireAssessmentAttempt(
       unlockedNextTopicId,
       activeDurationSeconds: Number(attempt.active_duration_seconds ?? 0),
     };
+  });
+}
+
+/**
+ * Checks whether the student already has an in-progress attempt for this topic.
+ * If so, resumes and returns it; otherwise returns topic metadata & available question count
+ * so the UI can let the student choose their question count (30-100) before starting.
+ */
+export async function getAssessmentEntryState(studentId: string, topicId: string) {
+  const db = getAdminDb();
+  const [topicSnap, inProgressSnap, lockSnap, setsSnap] = await Promise.all([
+    db.collection("topics").doc(topicId).get(),
+    db
+      .collection("assessment_attempts")
+      .where("student_id", "==", studentId)
+      .where("topic_id", "==", topicId)
+      .where("status", "==", "in_progress")
+      .limit(1)
+      .get(),
+    db.collection("student_topic_locks").doc(`${studentId}__${topicId}`).get(),
+    db
+      .collection("question_sets")
+      .where("topic_id", "==", topicId)
+      .where("is_published", "==", true)
+      .where("is_active", "==", true)
+      .get(),
+  ]);
+
+  if (!topicSnap.exists || !topicSnap.data()?.is_published) {
+    throw Errors.notFound("Topic not found", "TOPIC_NOT_FOUND");
+  }
+
+  const lockedAttemptId = lockSnap.exists
+    ? (lockSnap.data()?.active_attempt_id as string | null | undefined)
+    : null;
+  let hasActive = !inProgressSnap.empty;
+  if (!hasActive && lockedAttemptId) {
+    const lockedSnap = await db.collection("assessment_attempts").doc(lockedAttemptId).get();
+    hasActive = lockedSnap.exists && lockedSnap.data()?.status === "in_progress";
+  }
+
+  if (hasActive) {
+    const activeSession = await startOrResumeTopicAssessment(studentId, topicId);
+    return { activeSession, topicInfo: null };
+  }
+
+  const topicData = topicSnap.data()!;
+  const subjectId = String(topicData.subject_id);
+  const subjectSnap = await db.collection("subjects").doc(subjectId).get();
+  if (!subjectSnap.exists || !subjectSnap.data()?.is_published) {
+    throw Errors.notFound("Subject not found", "SUBJECT_NOT_FOUND");
+  }
+
+  let availableQuestionsCount = 0;
+  if (!setsSnap.empty) {
+    const activeSet = [...setsSnap.docs].sort((a, b) =>
+      String(b.data().updated_at ?? b.data().created_at ?? "").localeCompare(
+        String(a.data().updated_at ?? a.data().created_at ?? "")
+      )
+    )[0]!;
+    const qSnap = await db
+      .collection("questions")
+      .where("question_set_id", "==", activeSet.id)
+      .where("status", "==", "published")
+      .get();
+    availableQuestionsCount = qSnap.size;
+  }
+
+  return {
+    activeSession: null,
+    topicInfo: {
+      id: topicId,
+      title: String(topicData.title ?? "Topic"),
+      subjectId,
+      subjectTitle: String(subjectSnap.data()?.title ?? ""),
+      masteryThreshold: Number(topicData.mastery_threshold ?? 90),
+      availableQuestionsCount,
+    },
+  };
+}
+
+/**
+ * Terminates an in-progress assessment attempt without recording it as completed
+ * so it never appears in student history or affects progression/mastery.
+ */
+export async function terminateAssessmentAttempt(studentId: string, attemptId: string) {
+  const db = getAdminDb();
+
+  return db.runTransaction(async (tx) => {
+    const attemptRef = db.collection("assessment_attempts").doc(attemptId);
+    const attemptSnap = await tx.get(attemptRef);
+
+    if (!attemptSnap.exists || attemptSnap.data()?.student_id !== studentId) {
+      throw Errors.notFound("Attempt not found", "ATTEMPT_NOT_FOUND");
+    }
+
+    const attempt = attemptSnap.data()!;
+    if (attempt.status !== "in_progress") {
+      return { terminated: attempt.status === "abandoned" };
+    }
+
+    const topicId = String(attempt.topic_id);
+    const lockRef = db.collection("student_topic_locks").doc(`${studentId}__${topicId}`);
+    const lockSnap = await tx.get(lockRef);
+    const now = new Date().toISOString();
+
+    tx.update(attemptRef, {
+      status: "abandoned",
+      terminated_at: now,
+      last_heartbeat_at: now,
+    });
+
+    if (lockSnap.exists && lockSnap.data()?.active_attempt_id === attemptId) {
+      tx.update(lockRef, {
+        active_attempt_id: null,
+        updated_at: now,
+      });
+    }
+
+    return { terminated: true };
   });
 }

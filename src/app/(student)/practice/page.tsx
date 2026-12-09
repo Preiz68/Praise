@@ -12,6 +12,7 @@ import {
   Loader2,
   Info,
   AlertTriangle,
+  LogOut,
 } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -20,9 +21,17 @@ import { Alert } from "@/components/ui/alert";
 import { Progress } from "@/components/ui/progress";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { QuestionRenderer } from "@/components/assessment/QuestionRenderer";
 import { useActiveHeartbeat } from "@/hooks/useActiveHeartbeat";
 import { useInactivityTimeout } from "@/hooks/useInactivityTimeout";
+import { useQuizLeaveGuard } from "@/hooks/useQuizLeaveGuard";
 import { useQuestionAnswerState } from "@/hooks/useQuestionAnswerState";
 import {
   platformQueryKeys,
@@ -92,6 +101,9 @@ export default function PracticePage() {
   const [starting, setStarting] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [inactivityEnded, setInactivityEnded] = useState(false);
+  const [exitDialogOpen, setExitDialogOpen] = useState(false);
+  const [leftInterfaceTriggered, setLeftInterfaceTriggered] = useState(false);
+  const [terminating, setTerminating] = useState(false);
 
   const questionStartRef = useRef(0);
   const idempotencyKeyRef = useRef("");
@@ -99,13 +111,38 @@ export default function PracticePage() {
   const isPracticeActive = Boolean(session && session.status === "in_progress");
 
   const handlePracticeInactivity = useCallback(() => {
+    setExitDialogOpen(false);
     setInactivityEnded(true);
     setSession((prev) => (prev ? { ...prev, status: "completed" } : null));
   }, []);
 
+  const handleTerminatePractice = useCallback(async () => {
+    if (!session || terminating) return;
+    setTerminating(true);
+    try {
+      await apiFetch(`/api/practice/${session.attemptId}/terminate`, { method: "POST" });
+      queryClient.invalidateQueries({ queryKey: platformQueryKeys.practiceHistory });
+      setExitDialogOpen(false);
+      setLeftInterfaceTriggered(false);
+      setSession(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to terminate practice session.");
+    } finally {
+      setTerminating(false);
+    }
+  }, [session, terminating, queryClient]);
+
   const { secondsRemaining: inactivitySeconds, showInactivityWarning } = useInactivityTimeout({
     enabled: isPracticeActive,
     onTimeout: handlePracticeInactivity,
+  });
+
+  useQuizLeaveGuard({
+    enabled: isPracticeActive && !exitDialogOpen,
+    onLeaveDetected: () => {
+      setLeftInterfaceTriggered(true);
+      setExitDialogOpen(true);
+    },
   });
 
   useActiveHeartbeat({
@@ -470,7 +507,14 @@ export default function PracticePage() {
             )}
 
             <div className="flex justify-between">
-              <Button variant="ghost" onClick={() => setSession(null)}>
+              <Button
+                variant="ghost"
+                onClick={() => {
+                  setLeftInterfaceTriggered(false);
+                  setExitDialogOpen(true);
+                }}
+              >
+                <LogOut className="h-4 w-4" />
                 Exit Practice
               </Button>
               {!feedback ? (
@@ -488,6 +532,52 @@ export default function PracticePage() {
           </CardContent>
         </Card>
       )}
+
+      <Dialog
+        open={exitDialogOpen}
+        onOpenChange={(open) => {
+          setExitDialogOpen(open);
+          if (!open) setLeftInterfaceTriggered(false);
+        }}
+      >
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>
+              {leftInterfaceTriggered ? "You Left the Quiz Interface" : "Terminate Practice?"}
+            </DialogTitle>
+            <DialogDescription>
+              Do you want to terminate this practice quiz, or continue in case leaving was a
+              mistake? Terminated sessions will not appear in your history.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                setExitDialogOpen(false);
+                setLeftInterfaceTriggered(false);
+              }}
+              disabled={terminating}
+            >
+              Continue Quiz
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              onClick={handleTerminatePractice}
+              disabled={terminating}
+            >
+              {terminating ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <LogOut className="h-4 w-4" />
+              )}
+              {terminating ? "Terminating..." : "Terminate Quiz"}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

@@ -39,6 +39,7 @@ import {
 import { QuestionRenderer } from "@/components/assessment/QuestionRenderer";
 import { useActiveHeartbeat } from "@/hooks/useActiveHeartbeat";
 import { useInactivityTimeout } from "@/hooks/useInactivityTimeout";
+import { useQuizLeaveGuard } from "@/hooks/useQuizLeaveGuard";
 import { useQuestionAnswerState } from "@/hooks/useQuestionAnswerState";
 import { apiFetch } from "@/lib/http/client";
 import { cn } from "@/lib/utils/cn";
@@ -70,9 +71,21 @@ interface InitialSession {
   responses: { questionId: string; isCorrect: boolean; answeredAt: string }[];
 }
 
+interface TopicEntryInfo {
+  id: string;
+  title: string;
+  subjectId: string;
+  subjectTitle: string;
+  masteryThreshold: number;
+  availableQuestionsCount: number;
+}
+
 export function AssessmentRunner({ topicId }: { topicId: string }) {
   const router = useRouter();
   const [session, setSession] = useState<InitialSession | null>(null);
+  const [topicInfo, setTopicInfo] = useState<TopicEntryInfo | null>(null);
+  const [selectedQuestionCount, setSelectedQuestionCount] = useState(30);
+  const [startingQuiz, setStartingQuiz] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -95,12 +108,12 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
   const [lastFeedback, setLastFeedback] = useState<AnswerVerificationResult | null>(null);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [remainingSeconds, setRemainingSeconds] = useState<number | null>(null);
-  const [questionElapsedSeconds, setQuestionElapsedSeconds] = useState(0);
   const [answeredQuestionIds, setAnsweredQuestionIds] = useState<Set<string>>(() => new Set());
   const [skippedQuestionIds, setSkippedQuestionIds] = useState<Set<string>>(() => new Set());
   const [finishingEarly, setFinishingEarly] = useState(false);
   const [inactivityEnded, setInactivityEnded] = useState(false);
   const [exitDialogOpen, setExitDialogOpen] = useState(false);
+  const [leftInterfaceTriggered, setLeftInterfaceTriggered] = useState(false);
   const [exitingQuiz, setExitingQuiz] = useState(false);
   const clockOffsetRef = useRef<number>(0);
   const expireTriggeredRef = useRef<boolean>(false);
@@ -111,7 +124,6 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
     (data: InitialSession) => {
       setSession(data);
       setElapsedSeconds(data.activeDurationSeconds ?? 0);
-      setQuestionElapsedSeconds(0);
       expireTriggeredRef.current = false;
 
       if (data.serverNow) {
@@ -138,37 +150,50 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
       setLastFeedback(null);
       setInactivityEnded(false);
       setExitDialogOpen(false);
+      setLeftInterfaceTriggered(false);
       questionStartRef.current = Date.now();
       idempotencyKeyRef.current = crypto.randomUUID();
     },
     [resetAnswerInputs]
   );
 
-  const startSession = useCallback(async () => {
-    setLoading(true);
-    setLoadError(null);
-    setLastFeedback(null);
-    try {
-      const data = await apiFetch<InitialSession>("/api/assessments/start", {
-        method: "POST",
-        body: JSON.stringify({ topicId }),
-      });
-      applyLoadedSession(data);
-    } catch (err) {
-      setLoadError(err instanceof Error ? err.message : "Unable to load assessment.");
-    } finally {
-      setLoading(false);
-    }
-  }, [topicId, applyLoadedSession]);
+  const startSession = useCallback(
+    async (count?: number) => {
+      const targetCount = Math.trunc(count ?? selectedQuestionCount);
+      if (!Number.isFinite(targetCount) || targetCount < 30 || targetCount > 100) {
+        setLoadError("Please select between 30 and 100 questions.");
+        return;
+      }
+      setStartingQuiz(true);
+      setLoadError(null);
+      setLastFeedback(null);
+      try {
+        const data = await apiFetch<InitialSession>("/api/assessments/start", {
+          method: "POST",
+          body: JSON.stringify({ topicId, questionCount: targetCount }),
+        });
+        applyLoadedSession(data);
+      } catch (err) {
+        setLoadError(err instanceof Error ? err.message : "Unable to start assessment.");
+      } finally {
+        setStartingQuiz(false);
+      }
+    },
+    [topicId, selectedQuestionCount, applyLoadedSession]
+  );
 
   useEffect(() => {
     let active = true;
-    apiFetch<InitialSession>("/api/assessments/start", {
-      method: "POST",
-      body: JSON.stringify({ topicId }),
-    })
+    apiFetch<{ activeSession: InitialSession | null; topicInfo: TopicEntryInfo | null }>(
+      `/api/assessments/start?topicId=${encodeURIComponent(topicId)}`
+    )
       .then((data) => {
-        if (active) applyLoadedSession(data);
+        if (!active) return;
+        if (data.activeSession) {
+          applyLoadedSession(data.activeSession);
+        } else if (data.topicInfo) {
+          setTopicInfo(data.topicInfo);
+        }
       })
       .catch((err) => {
         if (active) {
@@ -197,7 +222,6 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
     const t = window.setInterval(() => {
       if (document.visibilityState === "visible") {
         setElapsedSeconds((prev) => prev + 1);
-        setQuestionElapsedSeconds((prev) => prev + 1);
       }
       if (session.deadlineAt) {
         const rem = Math.max(
@@ -243,7 +267,6 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
     resetAnswerInputs();
     setSubmitError(null);
     setLastFeedback(null);
-    setQuestionElapsedSeconds(0);
     questionStartRef.current = Date.now();
     idempotencyKeyRef.current = crypto.randomUUID();
   }, [resetAnswerInputs]);
@@ -435,18 +458,28 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
     setExitingQuiz(true);
     setSubmitError(null);
     try {
-      await finalizeAttempt();
+      await apiFetch(`/api/assessments/${session.attemptId}/terminate`, {
+        method: "POST",
+      });
       setExitDialogOpen(false);
       router.push("/subjects");
     } catch (err) {
-      setSubmitError(err instanceof Error ? err.message : "Unable to exit quiz.");
+      setSubmitError(err instanceof Error ? err.message : "Unable to terminate quiz.");
       setExitingQuiz(false);
     }
-  }, [session, exitingQuiz, finalizeAttempt, router]);
+  }, [session, exitingQuiz, router]);
 
   const { secondsRemaining: inactivitySeconds, showInactivityWarning } = useInactivityTimeout({
     enabled: Boolean(session && !isCompleted),
     onTimeout: handleInactivityTimeout,
+  });
+
+  useQuizLeaveGuard({
+    enabled: Boolean(session && !isCompleted && !exitDialogOpen),
+    onLeaveDetected: () => {
+      setLeftInterfaceTriggered(true);
+      setExitDialogOpen(true);
+    },
   });
 
   // Keyboard shortcuts for fast, accessible MCQ selection & progression
@@ -510,6 +543,79 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
         <Skeleton className="h-3 w-full rounded-full" />
         <Skeleton className="h-[360px] w-full rounded-2xl" />
       </div>
+    );
+  }
+
+  if (!session && topicInfo) {
+    return (
+      <Card className="mx-auto max-w-xl shadow-[var(--shadow-elevated)]">
+        <CardHeader>
+          <p className="text-xs font-semibold uppercase tracking-[0.06em] text-primary">
+            {topicInfo.subjectTitle}
+          </p>
+          <CardTitle className="text-xl">{topicInfo.title}</CardTitle>
+          <CardDescription>
+            Choose how many questions to take (30 minimum, 100 maximum). Score{" "}
+            {topicInfo.masteryThreshold}% or higher to unlock the next topic.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-5">
+          {loadError && <Alert variant="destructive">{loadError}</Alert>}
+
+          <div className="space-y-2">
+            <div className="flex items-center justify-between text-xs">
+              <label htmlFor="assess-question-count" className="font-medium text-foreground">
+                Number of Questions (30 – 100)
+              </label>
+              <span className="text-muted-foreground tabular-nums">
+                {topicInfo.availableQuestionsCount} published in set
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                id="assess-question-count"
+                type="number"
+                min={30}
+                max={100}
+                step={1}
+                className="h-10 w-28 rounded-lg border border-input bg-card px-3 text-sm tabular-nums"
+                value={selectedQuestionCount}
+                onChange={(e) => setSelectedQuestionCount(Number(e.target.value))}
+              />
+              <div className="flex flex-wrap gap-1.5">
+                {[30, 50, 75, 100].map((preset) => (
+                  <Button
+                    key={preset}
+                    type="button"
+                    size="sm"
+                    variant={selectedQuestionCount === preset ? "default" : "outline"}
+                    onClick={() => setSelectedQuestionCount(preset)}
+                    className="tabular-nums"
+                  >
+                    {preset}
+                  </Button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <Button variant="ghost" asChild>
+              <Link href="/subjects">
+                <ArrowLeft className="h-4 w-4" />
+                Back to Subjects
+              </Link>
+            </Button>
+            <Button
+              onClick={() => startSession()}
+              disabled={startingQuiz || topicInfo.availableQuestionsCount === 0}
+            >
+              {startingQuiz && <Loader2 className="h-4 w-4 animate-spin" />}
+              {startingQuiz ? "Starting..." : "Start Quiz"}
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
     );
   }
 
@@ -664,7 +770,7 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
               <Button
                 size="lg"
                 variant={qualified ? "outline" : "default"}
-                onClick={startSession}
+                onClick={() => startSession()}
               >
                 <RotateCcw className="h-4 w-4" />
                 Retake Assessment
@@ -687,13 +793,17 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
       <div className="sticky top-2 z-20 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border/90 bg-card/95 px-5 py-3.5 shadow-[var(--shadow-surface)] backdrop-blur-md">
         <div className="min-w-0">
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
-            <Link
-              href="/subjects"
-              className="inline-flex items-center gap-1 hover:text-foreground transition-colors"
+            <button
+              type="button"
+              onClick={() => {
+                setLeftInterfaceTriggered(false);
+                setExitDialogOpen(true);
+              }}
+              className="inline-flex items-center gap-1 hover:text-foreground transition-colors cursor-pointer"
             >
               <ArrowLeft className="h-3 w-3" />
               Curriculum
-            </Link>
+            </button>
             <span>·</span>
             <span className="truncate">{session.topic?.subjectTitle}</span>
           </div>
@@ -709,21 +819,21 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
           </div>
           <div
             className={cn(
-              "inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium",
+              "inline-flex items-center gap-2 rounded-xl border px-3.5 py-1.5 text-sm sm:text-base font-bold tracking-tight",
               remainingSeconds !== null && remainingSeconds <= 30
                 ? "border-red-300 bg-red-50 text-red-700"
-                : "border-border/80 bg-secondary/60 text-muted-foreground"
+                : "border-primary/30 bg-accent/70 text-foreground"
             )}
             title={
               remainingSeconds !== null
-                ? "Server-authoritative countdown remaining"
+                ? "Total time remaining"
                 : "Elapsed active study time"
             }
           >
-            <Clock className="h-3.5 w-3.5" />
+            <Clock className="h-4 w-4 shrink-0 text-primary" />
             <span className="tabular-nums">
               {remainingSeconds !== null
-                ? `${formatDuration(remainingSeconds)} left`
+                ? formatDuration(remainingSeconds)
                 : formatDuration(elapsedSeconds)}
             </span>
           </div>
@@ -734,7 +844,10 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
             type="button"
             variant="outline"
             size="sm"
-            onClick={() => setExitDialogOpen(true)}
+            onClick={() => {
+              setLeftInterfaceTriggered(false);
+              setExitDialogOpen(true);
+            }}
             disabled={finishingEarly || exitingQuiz}
             className="text-muted-foreground hover:text-destructive hover:border-destructive/40"
           >
@@ -764,18 +877,6 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
                   Question <strong className="text-foreground">{currentIndex + 1}</strong> of{" "}
                   {session.totalQuestions}
                 </span>
-                {currentQuestion.allocated_seconds ? (
-                  <span
-                    className={cn(
-                      "inline-flex items-center rounded-md px-2 py-0.5 text-[11px] tabular-nums",
-                      questionElapsedSeconds > currentQuestion.allocated_seconds
-                        ? "bg-amber-100 text-amber-800"
-                        : "bg-secondary text-muted-foreground"
-                    )}
-                  >
-                    Target {currentQuestion.allocated_seconds}s · {questionElapsedSeconds}s
-                  </span>
-                ) : null}
               </div>
 
               <QuestionRenderer
@@ -934,26 +1035,34 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
         </CardContent>
       </Card>
 
-      <Dialog open={exitDialogOpen} onOpenChange={setExitDialogOpen}>
+      <Dialog
+        open={exitDialogOpen}
+        onOpenChange={(open) => {
+          setExitDialogOpen(open);
+          if (!open) setLeftInterfaceTriggered(false);
+        }}
+      >
         <DialogContent className="max-w-md">
           <DialogHeader>
-            <DialogTitle>Exit Quiz?</DialogTitle>
+            <DialogTitle>
+              {leftInterfaceTriggered ? "You Left the Quiz Interface" : "Terminate Quiz?"}
+            </DialogTitle>
             <DialogDescription>
-              Exiting now will end this attempt and score your{" "}
-              <strong className="text-foreground">
-                {session.answeredCount} of {session.totalQuestions}
-              </strong>{" "}
-              saved answer{session.answeredCount === 1 ? "" : "s"}.
+              Do you want to terminate this quiz, or continue in case leaving was a mistake?
+              Terminated quizzes are discarded and will not appear in your history.
             </DialogDescription>
           </DialogHeader>
           <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
             <Button
               type="button"
               variant="outline"
-              onClick={() => setExitDialogOpen(false)}
+              onClick={() => {
+                setExitDialogOpen(false);
+                setLeftInterfaceTriggered(false);
+              }}
               disabled={exitingQuiz}
             >
-              Stay in Quiz
+              Continue Quiz
             </Button>
             <Button
               type="button"
@@ -966,7 +1075,7 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
               ) : (
                 <LogOut className="h-4 w-4" />
               )}
-              {exitingQuiz ? "Exiting..." : "End & Exit Quiz"}
+              {exitingQuiz ? "Terminating..." : "Terminate Quiz"}
             </Button>
           </div>
         </DialogContent>

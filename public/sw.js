@@ -1,4 +1,4 @@
-const SHELL_CACHE = "praevail-shell-v1";
+const SHELL_CACHE = "praevail-shell-v2";
 const PRECACHE_URLS = ["/offline", "/icons/icon-192.png", "/icons/icon-512.png", "/icons/icon.svg"];
 
 self.addEventListener("install", (event) => {
