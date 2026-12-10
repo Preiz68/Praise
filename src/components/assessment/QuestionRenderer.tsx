@@ -15,6 +15,7 @@ import type { SanitizedQuestionDTO, SubmittedAnswerPayload } from "@/types/domai
 interface QuestionRendererProps {
   question: SanitizedQuestionDTO;
   disabled?: boolean;
+  protectedMode?: boolean;
   selectedOptionId: string;
   onSelectOption: (id: string) => void;
   textAnswer: string;
@@ -58,6 +59,7 @@ export function buildAnswerPayload(
 export function QuestionRenderer({
   question,
   disabled = false,
+  protectedMode = false,
   selectedOptionId,
   onSelectOption,
   textAnswer,
@@ -75,47 +77,69 @@ export function QuestionRenderer({
     }
   }
 
+  function handleProtectedEvent(e: React.SyntheticEvent) {
+    if (!protectedMode) return;
+    e.preventDefault();
+  }
+
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center gap-2">
-        <Badge variant="outline" className="capitalize">
-          {question.question_type.replace("_", " ")}
-        </Badge>
-      </div>
-
-      <div className="min-w-0 text-base sm:text-[1.125rem] font-medium leading-[1.65] tracking-[-0.01em] text-foreground">
-        <MathText text={question.prompt_markdown} />
-      </div>
-
-      {question.images.length > 0 && (
-        <div className="grid gap-3 sm:grid-cols-2">
-          {question.images.map((img) => (
-            <figure
-              key={img.id}
-              className="overflow-hidden rounded-xl border border-border/90 bg-secondary/35 p-3"
-            >
-              <div className="relative aspect-video w-full">
-                <Image
-                  src={img.public_url}
-                  alt={img.alt_text || "Question illustration"}
-                  fill
-                  unoptimized
-                  sizes="(max-width: 768px) 100vw, 50vw"
-                  className="object-contain"
-                />
-              </div>
-              {img.alt_text && (
-                <figcaption className="mt-2 text-center text-xs text-muted-foreground">
-                  {img.alt_text}
-                </figcaption>
-              )}
-            </figure>
-          ))}
+    <div className={cn("space-y-6", protectedMode && "assessment-protected-print")}>
+      <div
+        className={cn("space-y-4", protectedMode && "select-none")}
+        onContextMenu={handleProtectedEvent}
+        onCopy={handleProtectedEvent}
+        onCut={handleProtectedEvent}
+        onDragStart={handleProtectedEvent}
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge variant="outline" className="capitalize">
+            {question.question_type.replace("_", " ")}
+          </Badge>
         </div>
-      )}
+
+        <div className="min-w-0 text-base sm:text-[1.125rem] font-medium leading-[1.65] tracking-[-0.01em] text-foreground">
+          <MathText text={question.prompt_markdown} />
+        </div>
+
+        {question.images.length > 0 && (
+          <div className="grid gap-3 sm:grid-cols-2">
+            {question.images.map((img) => (
+              <figure
+                key={img.id}
+                className="overflow-hidden rounded-xl border border-border/90 bg-secondary/35 p-3"
+              >
+                <div className="relative aspect-video w-full">
+                  <Image
+                    src={img.public_url}
+                    alt={img.alt_text || "Question illustration"}
+                    fill
+                    unoptimized
+                    draggable={protectedMode ? false : undefined}
+                    sizes="(max-width: 768px) 100vw, 50vw"
+                    className="object-contain"
+                  />
+                </div>
+                {img.alt_text && (
+                  <figcaption className="mt-2 text-center text-xs text-muted-foreground">
+                    {img.alt_text}
+                  </figcaption>
+                )}
+              </figure>
+            ))}
+          </div>
+        )}
+      </div>
 
       {question.question_type === "mcq" && (
-        <div className="space-y-2.5" role="radiogroup" aria-label="Answer options">
+        <div
+          className={cn("space-y-2.5", protectedMode && "select-none")}
+          role="radiogroup"
+          aria-label="Answer options"
+          onContextMenu={handleProtectedEvent}
+          onCopy={handleProtectedEvent}
+          onCut={handleProtectedEvent}
+          onDragStart={handleProtectedEvent}
+        >
           {question.options.map((opt) => {
             const active = selectedOptionId === opt.id;
             return (

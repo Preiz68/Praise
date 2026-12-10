@@ -13,6 +13,10 @@ export type DomainErrorCode =
   | "NO_PUBLISHED_QUESTIONS"
   | "VALIDATION_ERROR"
   | "CONFLICT"
+  | "SESSION_CONFLICT"
+  | "ACTIVE_ASSESSMENT_SESSION_EXISTS"
+  | "RETAKE_LOCKED_AFTER_TERMINATION"
+  | "INVALID_ASSESSMENT_STATE_TRANSITION"
   | "UNPROCESSABLE_ENTITY"
   | "RATE_LIMITED"
   | "INTERNAL_ERROR";
@@ -47,8 +51,10 @@ export const Errors = {
   accountInactive: (message = "Your account has been deactivated by an administrator.") =>
     new DomainError("ACCOUNT_INACTIVE", message, 403),
 
-  forbidden: (message = "Administrator access required") =>
-    new DomainError("FORBIDDEN", message, 403),
+  forbidden: (
+    message = "Administrator access required",
+    code: DomainErrorCode = "FORBIDDEN"
+  ) => new DomainError(code, message, 403),
 
   notFound: (message = "Requested resource was not found", code: DomainErrorCode = "NOT_FOUND") =>
     new DomainError(code, message, 404),

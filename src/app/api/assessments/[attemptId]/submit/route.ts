@@ -21,6 +21,7 @@ export const POST = createProtectedRoute<typeof submitAnswerSchema, { attemptId:
       answer: body.answer,
       timeSpentSeconds: body.timeSpentSeconds,
       idempotencyKey: body.idempotencyKey,
+      sessionId: body.sessionId,
     });
   }
 );

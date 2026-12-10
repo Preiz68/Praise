@@ -3,6 +3,11 @@ import { z } from "zod";
 import { requireAdmin, logAdminAudit } from "@/modules/auth/server";
 import { getAdminDb } from "@/lib/firebase/admin";
 import { DEFAULT_DIFFICULTY_TIMINGS } from "@/lib/timing/difficulty";
+import {
+  ASSESSMENT_SECURITY_DOC_ID,
+  DEFAULT_ASSESSMENT_SECURITY_CONFIG,
+  normalizeAssessmentSecurityConfig,
+} from "@/modules/assessment-security/config";
 
 const settingsUpdateSchema = z.object({
   maxHeartbeatCapSeconds: z.number().int().min(15).max(120).optional(),
@@ -13,6 +18,21 @@ const settingsUpdateSchema = z.object({
       medium: z.number().int().min(5).max(3600),
       hard: z.number().int().min(5).max(3600),
       very_hard: z.number().int().min(5).max(3600),
+    })
+    .optional(),
+  assessmentSecurity: z
+    .object({
+      strictExitTermination: z.boolean().optional(),
+      requireFullscreen: z.boolean().optional(),
+      terminateOnFullscreenExit: z.boolean().optional(),
+      enforceSingleSessionLock: z.boolean().optional(),
+      shuffleQuestionsOnAllAttempts: z.boolean().optional(),
+      shuffleOptionsOnAllAttempts: z.boolean().optional(),
+      showWatermark: z.boolean().optional(),
+      heartbeatTimeoutSeconds: z.number().int().min(30).max(600).optional(),
+      exitGracePeriodSeconds: z.number().int().min(0).max(30).optional(),
+      allowRetakeAfterTermination: z.boolean().optional(),
+      applyToPracticeMode: z.boolean().optional(),
     })
     .optional(),
 });
@@ -32,6 +52,14 @@ export async function GET() {
     settings.push({
       key: "difficulty_timings",
       value: { value: DEFAULT_DIFFICULTY_TIMINGS },
+      updated_at: null,
+    });
+  }
+
+  if (!settings.some((s) => s.key === ASSESSMENT_SECURITY_DOC_ID)) {
+    settings.push({
+      key: ASSESSMENT_SECURITY_DOC_ID,
+      value: { value: DEFAULT_ASSESSMENT_SECURITY_CONFIG },
       updated_at: null,
     });
   }
@@ -81,6 +109,25 @@ export async function PATCH(request: NextRequest) {
   if (parsed.data.difficultyTimings !== undefined) {
     batch.set(db.collection("platform_settings").doc("difficulty_timings"), {
       value: parsed.data.difficultyTimings,
+      updated_by: auth.ctx.userId,
+      updated_at: now,
+    });
+  }
+
+  if (parsed.data.assessmentSecurity !== undefined) {
+    const existingSecSnap = await db
+      .collection("platform_settings")
+      .doc(ASSESSMENT_SECURITY_DOC_ID)
+      .get();
+    const existingSec = existingSecSnap.exists
+      ? (existingSecSnap.data()?.value as Record<string, unknown> | undefined)
+      : undefined;
+    const mergedSec = normalizeAssessmentSecurityConfig({
+      ...(existingSec ?? {}),
+      ...parsed.data.assessmentSecurity,
+    });
+    batch.set(db.collection("platform_settings").doc(ASSESSMENT_SECURITY_DOC_ID), {
+      value: mergedSec,
       updated_by: auth.ctx.userId,
       updated_at: now,
     });

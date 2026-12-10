@@ -1,13 +1,21 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
-import { Save, Loader2, ShieldCheck, Lock, CheckCircle2, Clock } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { Save, Loader2, ShieldCheck, Lock, CheckCircle2, Clock, ShieldAlert } from "lucide-react";
 import {
   DEFAULT_DIFFICULTY_TIMINGS,
   DIFFICULTY_LABELS,
   DIFFICULTY_LEVELS,
   type DifficultyTimingsMap,
 } from "@/lib/timing/difficulty";
+import {
+  ASSESSMENT_SECURITY_DOC_ID,
+  DEFAULT_ASSESSMENT_SECURITY_CONFIG,
+  normalizeAssessmentSecurityConfig,
+  type AssessmentSecurityConfig,
+} from "@/modules/assessment-security/config";
+import { apiFetch } from "@/lib/http/client";
 import {
   useAdminSettingsQuery,
   useUpdateAdminSettingsMutation,
@@ -19,6 +27,7 @@ import { Button } from "@/components/ui/button";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Switch } from "@/components/ui/switch";
 
 export default function AdminSettingsPage() {
   const { data, isLoading, isError, error } = useAdminSettingsQuery();
@@ -28,6 +37,7 @@ export default function AdminSettingsPage() {
     let cap = 45;
     let timeout = 60;
     let timings: DifficultyTimingsMap = { ...DEFAULT_DIFFICULTY_TIMINGS };
+    let security: AssessmentSecurityConfig = { ...DEFAULT_ASSESSMENT_SECURITY_CONFIG };
     for (const row of data?.settings ?? []) {
       if (row.key === "max_heartbeat_cap_seconds" && row.value?.value) {
         cap = Number(row.value.value);
@@ -41,16 +51,38 @@ export default function AdminSettingsPage() {
           ...(row.value.value as Partial<DifficultyTimingsMap>),
         };
       }
+      if (row.key === ASSESSMENT_SECURITY_DOC_ID && row.value?.value) {
+        security = normalizeAssessmentSecurityConfig(
+          row.value.value as unknown as Record<string, unknown>
+        );
+      }
     }
-    return { cap, timeout, timings };
+    return { cap, timeout, timings, security };
   }, [data?.settings]);
 
   const [maxCapOverride, setMaxCapOverride] = useState<number | null>(null);
   const [inactivityOverride, setInactivityOverride] = useState<number | null>(null);
   const [timingsOverride, setTimingsOverride] = useState<DifficultyTimingsMap | null>(null);
+  const [securityOverride, setSecurityOverride] = useState<AssessmentSecurityConfig | null>(null);
   const maxCap = maxCapOverride ?? serverDefaults.cap;
   const inactivityTimeout = inactivityOverride ?? serverDefaults.timeout;
   const difficultyTimings = timingsOverride ?? serverDefaults.timings;
+  const assessmentSecurity = securityOverride ?? serverDefaults.security;
+
+  const integrityQuery = useQuery({
+    queryKey: ["admin", "integrity-events"],
+    queryFn: () =>
+      apiFetch<{
+        events: {
+          id: string;
+          studentName: string;
+          topicTitle: string;
+          event_type: string;
+          timestamp: string;
+          metadata: Record<string, unknown>;
+        }[];
+      }>("/api/admin/integrity-events"),
+  });
 
   const setMaxCap = (val: number) => setMaxCapOverride(val);
   const setInactivityTimeout = (val: number) => setInactivityOverride(val);
@@ -66,6 +98,7 @@ export default function AdminSettingsPage() {
         maxHeartbeatCapSeconds: Number(maxCap),
         inactivityTimeoutSeconds: Number(inactivityTimeout),
         difficultyTimings,
+        assessmentSecurity,
       });
       setMessage({ type: "success", text: "Platform settings saved and audited." });
     } catch (err) {
@@ -227,6 +260,129 @@ export default function AdminSettingsPage() {
                 </div>
               </div>
 
+              <div className="space-y-3 border-t border-border pt-4">
+                <div className="flex items-center gap-2">
+                  <ShieldAlert className="h-4 w-4 text-primary" />
+                  <Label className="text-sm font-semibold">
+                    Assessment Security &amp; Anti-Cheating Controls
+                  </Label>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  Applies to formal topic assessments. Practice sessions stay isolated unless
+                  explicitly enabled below.
+                </p>
+
+                <div className="space-y-2.5">
+                  {(
+                    [
+                      {
+                        key: "strictExitTermination",
+                        label: "Strict application/tab exit termination",
+                        desc: "Automatically terminates the attempt when the assessment page becomes hidden.",
+                      },
+                      {
+                        key: "requireFullscreen",
+                        label: "Require fullscreen before starting",
+                        desc: "Prompts supported browsers to enter fullscreen before starting.",
+                      },
+                      {
+                        key: "terminateOnFullscreenExit",
+                        label: "Terminate on fullscreen exit",
+                        desc: "Ends the attempt if the student exits fullscreen during the assessment.",
+                      },
+                      {
+                        key: "enforceSingleSessionLock",
+                        label: "Single active assessment session lock",
+                        desc: "Prevents concurrent attempts across topics or duplicate logins.",
+                      },
+                      {
+                        key: "shuffleQuestionsOnAllAttempts",
+                        label: "Shuffle question order on every attempt",
+                        desc: "Randomizes question order per attempt.",
+                      },
+                      {
+                        key: "shuffleOptionsOnAllAttempts",
+                        label: "Shuffle MCQ options on every attempt",
+                        desc: "Randomizes option order while keeping grading keys synced.",
+                      },
+                      {
+                        key: "showWatermark",
+                        label: "Personalized question watermark",
+                        desc: "Displays a subtle student, assessment, and session watermark.",
+                      },
+                      {
+                        key: "allowRetakeAfterTermination",
+                        label: "Allow retakes after termination",
+                        desc: "When disabled, terminated attempts require administrator intervention.",
+                      },
+                      {
+                        key: "applyToPracticeMode",
+                        label: "Apply strict security to Practice Mode",
+                        desc: "Off by default so Practice Mode remains low-stakes.",
+                      },
+                    ] as const
+                  ).map((item) => (
+                    <div
+                      key={item.key}
+                      className="flex items-center justify-between gap-3 rounded-xl border border-border/80 bg-background/50 px-3.5 py-2.5"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-foreground">{item.label}</p>
+                        <p className="text-[11px] text-muted-foreground">{item.desc}</p>
+                      </div>
+                      <Switch
+                        checked={assessmentSecurity[item.key]}
+                        onCheckedChange={(checked) =>
+                          setSecurityOverride({
+                            ...assessmentSecurity,
+                            [item.key]: checked,
+                          })
+                        }
+                      />
+                    </div>
+                  ))}
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-2 pt-1">
+                  <div className="space-y-1">
+                    <Label htmlFor="sec-hb-timeout" className="text-xs">
+                      Session Heartbeat Lease Timeout (seconds)
+                    </Label>
+                    <Input
+                      id="sec-hb-timeout"
+                      type="number"
+                      min={30}
+                      max={600}
+                      value={assessmentSecurity.heartbeatTimeoutSeconds}
+                      onChange={(e) =>
+                        setSecurityOverride({
+                          ...assessmentSecurity,
+                          heartbeatTimeoutSeconds: Number(e.target.value),
+                        })
+                      }
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="sec-grace" className="text-xs">
+                      Exit Grace Period (0 = immediate)
+                    </Label>
+                    <Input
+                      id="sec-grace"
+                      type="number"
+                      min={0}
+                      max={30}
+                      value={assessmentSecurity.exitGracePeriodSeconds}
+                      onChange={(e) =>
+                        setSecurityOverride({
+                          ...assessmentSecurity,
+                          exitGracePeriodSeconds: Number(e.target.value),
+                        })
+                      }
+                    />
+                  </div>
+                </div>
+              </div>
+
               <Button type="submit" disabled={updateSettings.isPending}>
                 {updateSettings.isPending ? (
                   <Loader2 className="h-4 w-4 animate-spin" />
@@ -236,6 +392,48 @@ export default function AdminSettingsPage() {
                 {updateSettings.isPending ? "Saving..." : "Save Settings"}
               </Button>
             </form>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* Integrity Event Log Viewer */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Recent Assessment Integrity Events</CardTitle>
+          <CardDescription>
+            Audit log of lifecycle transitions, exit signals, and session conflicts. Events record
+            observed signals, not automatic accusations.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          {integrityQuery.isLoading ? (
+            <div className="space-y-2">
+              <Skeleton className="h-10 w-full rounded-lg" />
+              <Skeleton className="h-10 w-full rounded-lg" />
+            </div>
+          ) : (integrityQuery.data?.events ?? []).length === 0 ? (
+            <p className="text-xs text-muted-foreground py-2">No integrity events logged yet.</p>
+          ) : (
+            <div className="space-y-2 max-h-80 overflow-y-auto">
+              {(integrityQuery.data?.events ?? []).slice(0, 25).map((ev) => (
+                <div
+                  key={ev.id}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/80 bg-background/50 px-3 py-2 text-xs"
+                >
+                  <div className="min-w-0">
+                    <p className="font-semibold text-foreground truncate">
+                      {ev.studentName} · {ev.topicTitle}
+                    </p>
+                    <p className="text-[11px] text-muted-foreground tabular-nums">
+                      {new Date(ev.timestamp).toLocaleString()}
+                    </p>
+                  </div>
+                  <Badge variant="outline" className="text-[10px] font-mono">
+                    {ev.event_type}
+                  </Badge>
+                </div>
+              ))}
+            </div>
           )}
         </CardContent>
       </Card>

@@ -8,13 +8,16 @@ interface UseActiveHeartbeatOptions {
   topicId?: string | null;
   attemptId?: string | null;
   practiceAttemptId?: string | null;
+  sessionId?: string | null;
   intervalMs?: number;
   inactivityLimitMs?: number;
+  onServerTerminated?: (reason: string | null) => void;
 }
 
 /**
  * Tracks active study time by sending heartbeats only when the browser tab is visible
- * and user input occurred within the inactivity window. Server enforces timestamp delta capping.
+ * and user input occurred within the inactivity window. Server enforces timestamp delta capping
+ * and session heartbeat lease expiry.
  */
 export function useActiveHeartbeat({
   enabled,
@@ -22,10 +25,17 @@ export function useActiveHeartbeat({
   topicId = null,
   attemptId = null,
   practiceAttemptId = null,
+  sessionId = null,
   intervalMs = 15_000,
   inactivityLimitMs = 60_000,
+  onServerTerminated,
 }: UseActiveHeartbeatOptions) {
   const lastActivityRef = useRef<number>(0);
+  const onTerminatedRef = useRef(onServerTerminated);
+
+  useEffect(() => {
+    onTerminatedRef.current = onServerTerminated;
+  }, [onServerTerminated]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -50,9 +60,20 @@ export function useActiveHeartbeat({
           topicId,
           attemptId,
           practiceAttemptId,
+          sessionId,
         }),
         keepalive: true,
-      }).catch(() => {});
+      })
+        .then(async (res) => {
+          if (!res.ok) return;
+          const data = (await res.json().catch(() => null)) as
+            | { terminated?: boolean; reason?: string | null }
+            | null;
+          if (data?.terminated) {
+            onTerminatedRef.current?.(data.reason ?? null);
+          }
+        })
+        .catch(() => {});
     };
 
     // Initial ping on mount
@@ -63,5 +84,14 @@ export function useActiveHeartbeat({
       window.clearInterval(timer);
       events.forEach((evt) => window.removeEventListener(evt, markActive));
     };
-  }, [enabled, subjectId, topicId, attemptId, practiceAttemptId, intervalMs, inactivityLimitMs]);
+  }, [
+    enabled,
+    subjectId,
+    topicId,
+    attemptId,
+    practiceAttemptId,
+    sessionId,
+    intervalMs,
+    inactivityLimitMs,
+  ]);
 }

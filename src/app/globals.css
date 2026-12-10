@@ -116,6 +116,12 @@
   max-width: 100%;
 }
 
+@media print {
+  .assessment-protected-print {
+    display: none !important;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   ::before,

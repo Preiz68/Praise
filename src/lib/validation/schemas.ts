@@ -144,11 +144,35 @@ export const bulkImportQuestionsSchema = z.object({
 export const startAssessmentSchema = z.object({
   topicId: uuidSchema,
   questionCount: z.number().int().min(30).max(100).optional(),
+  sessionId: uuidSchema.optional(),
+});
+
+export const terminateAssessmentSchema = z.object({
+  reason: z
+    .enum(["APP_OR_TAB_EXIT", "FULLSCREEN_EXIT", "USER_EXIT", "NAVIGATION_EXIT"])
+    .default("USER_EXIT"),
+  sessionId: uuidSchema.optional(),
+});
+
+export const integrityEventSchema = z.object({
+  assessmentId: uuidSchema,
+  sessionId: uuidSchema.optional(),
+  eventType: z.enum([
+    "NAVIGATION_ATTEMPT",
+    "CONNECTION_LOST",
+    "CONNECTION_RESTORED",
+    "DISPLAY_CAPTURE_DETECTED",
+    "FULLSCREEN_EXIT",
+  ]),
+  metadata: z
+    .record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()]))
+    .optional(),
 });
 
 export const submitAnswerSchema = z.object({
   questionId: uuidSchema,
   idempotencyKey: z.string().min(8).max(128).optional(),
+  sessionId: uuidSchema.optional(),
   timeSpentSeconds: z.number().int().min(0).max(3600).default(0),
   answer: z.discriminatedUnion("questionType", [
     z.object({
@@ -182,6 +206,7 @@ export const heartbeatSchema = z.object({
   topicId: uuidSchema.optional().nullable(),
   attemptId: uuidSchema.optional().nullable(),
   practiceAttemptId: uuidSchema.optional().nullable(),
+  sessionId: uuidSchema.optional().nullable(),
 });
 
 export const startPracticeSchema = z.object({

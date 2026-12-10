@@ -16,7 +16,10 @@ export const GET = createProtectedRoute(
     if (!uuidSchema.safeParse(topicId).success) {
       throw Errors.validation("Invalid topic ID");
     }
-    return getAssessmentEntryState(auth.userId, topicId);
+    const rawSessionId = request.nextUrl.searchParams.get("sessionId") ?? undefined;
+    const sessionId =
+      rawSessionId && uuidSchema.safeParse(rawSessionId).success ? rawSessionId : undefined;
+    return getAssessmentEntryState(auth.userId, topicId, sessionId);
   }
 );
 
@@ -28,6 +31,11 @@ export const POST = createProtectedRoute(
     bodySchema: startAssessmentSchema,
   },
   async ({ auth, body }) => {
-    return startOrResumeTopicAssessment(auth.userId, body.topicId, body.questionCount);
+    return startOrResumeTopicAssessment(
+      auth.userId,
+      body.topicId,
+      body.questionCount,
+      body.sessionId
+    );
   }
 );

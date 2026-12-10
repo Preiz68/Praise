@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { getAdminDb } from "@/lib/firebase/admin";
 import {
   mapAcceptedAnswerDoc,
@@ -9,6 +10,16 @@ import { calculatePercentage } from "@/modules/scoring-engine";
 import { resolveTopicState } from "@/modules/progression-engine";
 import { DomainError, Errors } from "@/lib/http/errors";
 import { shuffleArray } from "@/lib/utils/shuffle";
+import {
+  ASSESSMENT_SECURITY_DOC_ID,
+  normalizeAssessmentSecurityConfig,
+} from "@/modules/assessment-security/config";
+import { recordIntegrityEvent } from "@/modules/assessment-security/integrity-log";
+import {
+  assertValidLifecycleTransition,
+  resolveLifecycleStateFromAttemptDoc,
+  type TerminationReason,
+} from "@/modules/assessment-security/state-machine";
 import {
   computeTotalAssessmentSeconds,
   DEFAULT_DIFFICULTY_TIMINGS,
@@ -26,7 +37,8 @@ import type {
 export async function startOrResumeTopicAssessment(
   studentId: string,
   topicId: string,
-  questionCount?: number
+  questionCount?: number,
+  clientSessionId?: string
 ) {
   const db = getAdminDb();
 
@@ -43,6 +55,7 @@ export async function startOrResumeTopicAssessment(
       throw Errors.notFound("Topic not found", "TOPIC_NOT_FOUND");
     }
 
+    const studentDisplayName = String(profileSnap.data()?.full_name ?? "Student");
     const topicData = topicSnap.data()!;
     const subjectId = topicData.subject_id as string;
     const subjectRef = db.collection("subjects").doc(subjectId);
@@ -51,21 +64,25 @@ export async function startOrResumeTopicAssessment(
       throw Errors.notFound("Subject not found", "SUBJECT_NOT_FOUND");
     }
 
-    // Deterministic per-(student, topic) lock document serializes concurrent start requests
+    // Deterministic per-(student, topic) lock + global active-assessment lock per student
     const compositeKey = `${studentId}__${topicId}`;
     const unlockRef = db.collection("permanent_topic_unlocks").doc(compositeKey);
     const lockRef = db.collection("student_topic_locks").doc(compositeKey);
+    const globalLockRef = db.collection("student_active_assessment_locks").doc(studentId);
 
     const [
       lockSnap,
+      globalLockSnap,
       subjectTopicsSnap,
       unlockSnap,
       inProgressSnap,
       allAttemptsSnap,
       setsSnap,
       timingsSettingsSnap,
+      securitySettingsSnap,
     ] = await Promise.all([
       tx.get(lockRef),
+      tx.get(globalLockRef),
       tx.get(
         db
           .collection("topics")
@@ -95,7 +112,14 @@ export async function startOrResumeTopicAssessment(
           .where("is_active", "==", true)
       ),
       tx.get(db.collection("platform_settings").doc("difficulty_timings")),
+      tx.get(db.collection("platform_settings").doc(ASSESSMENT_SECURITY_DOC_ID)),
     ]);
+
+    const securityConfig = normalizeAssessmentSecurityConfig(
+      securitySettingsSnap.exists
+        ? (securitySettingsSnap.data()?.value as Record<string, unknown> | undefined)
+        : undefined
+    );
 
     const rawTimings = timingsSettingsSnap.exists
       ? (timingsSettingsSnap.data()?.value as Partial<DifficultyTimingsMap> | undefined)
@@ -114,7 +138,68 @@ export async function startOrResumeTopicAssessment(
       throw Errors.topicLocked();
     }
 
-    const now = new Date().toISOString();
+    const nowMs = Date.now();
+    const now = new Date(nowMs).toISOString();
+    const heartbeatTimeoutMs = securityConfig.heartbeatTimeoutSeconds * 1000;
+
+    // Global single-session lock check across topics
+    const globalActiveAttemptId = globalLockSnap.exists
+      ? (globalLockSnap.data()?.active_attempt_id as string | null | undefined)
+      : null;
+    const globalAttemptSnap =
+      globalActiveAttemptId && globalActiveAttemptId !== (lockSnap.data()?.active_attempt_id ?? null)
+        ? await tx.get(db.collection("assessment_attempts").doc(globalActiveAttemptId))
+        : null;
+
+    if (
+      globalAttemptSnap &&
+      globalAttemptSnap.exists &&
+      resolveLifecycleStateFromAttemptDoc(globalAttemptSnap.data()) === "ACTIVE"
+    ) {
+      const gData = globalAttemptSnap.data()!;
+      const gLastHb = gData.last_heartbeat_at ? Date.parse(String(gData.last_heartbeat_at)) : nowMs;
+      if (nowMs - gLastHb > heartbeatTimeoutMs) {
+        tx.update(globalAttemptSnap.ref, {
+          status: "abandoned",
+          lifecycle_state: "ABANDONED",
+          termination_reason: "HEARTBEAT_EXPIRED",
+          terminated_at: now,
+        });
+        tx.set(
+          db.collection("student_topic_locks").doc(`${studentId}__${String(gData.topic_id)}`),
+          { active_attempt_id: null, updated_at: now },
+          { merge: true }
+        );
+        tx.set(
+          globalLockRef,
+          { active_attempt_id: null, active_session_id: null, updated_at: now },
+          { merge: true }
+        );
+        await recordIntegrityEvent({
+          studentId,
+          assessmentId: String(gData.topic_id),
+          attemptId: globalAttemptSnap.id,
+          sessionId: (gData.active_session_id as string | null) ?? null,
+          eventType: "HEARTBEAT_EXPIRED",
+          metadata: { reason: "stale_global_lock_expired" },
+          tx,
+        });
+      } else if (securityConfig.enforceSingleSessionLock && String(gData.topic_id) !== topicId) {
+        await recordIntegrityEvent({
+          studentId,
+          assessmentId: topicId,
+          attemptId: globalAttemptSnap.id,
+          sessionId: clientSessionId ?? null,
+          eventType: "SESSION_CONFLICT",
+          metadata: { activeTopicId: String(gData.topic_id) },
+          tx,
+        });
+        throw Errors.conflict(
+          "You already have an active assessment session in progress. Complete or terminate it before starting another.",
+          "ACTIVE_ASSESSMENT_SESSION_EXISTS"
+        );
+      }
+    }
 
     const lockedAttemptId = lockSnap.exists
       ? (lockSnap.data()?.active_attempt_id as string | null | undefined)
@@ -123,7 +208,7 @@ export async function startOrResumeTopicAssessment(
       ? await tx.get(db.collection("assessment_attempts").doc(lockedAttemptId))
       : null;
 
-    const existingDoc =
+    let existingDoc =
       lockedAttemptSnap &&
       lockedAttemptSnap.exists &&
       lockedAttemptSnap.data()?.status === "in_progress"
@@ -132,8 +217,64 @@ export async function startOrResumeTopicAssessment(
           ? inProgressSnap.docs[0]!
           : null;
 
+    // Check if the existing in-progress attempt's heartbeat lease expired
+    if (existingDoc) {
+      const eData = existingDoc.data()!;
+      const lastHbMs = eData.last_heartbeat_at ? Date.parse(String(eData.last_heartbeat_at)) : nowMs;
+      if (nowMs - lastHbMs > heartbeatTimeoutMs) {
+        tx.update(existingDoc.ref, {
+          status: "abandoned",
+          lifecycle_state: "ABANDONED",
+          termination_reason: "HEARTBEAT_EXPIRED",
+          terminated_at: now,
+        });
+        tx.set(
+          lockRef,
+          { student_id: studentId, topic_id: topicId, active_attempt_id: null, updated_at: now },
+          { merge: true }
+        );
+        tx.set(
+          globalLockRef,
+          { student_id: studentId, active_attempt_id: null, active_session_id: null, updated_at: now },
+          { merge: true }
+        );
+        await recordIntegrityEvent({
+          studentId,
+          assessmentId: topicId,
+          attemptId: existingDoc.id,
+          sessionId: (eData.active_session_id as string | null) ?? null,
+          eventType: "HEARTBEAT_EXPIRED",
+          metadata: { reason: "attempt_lease_expired" },
+          tx,
+        });
+        existingDoc = null;
+      }
+    }
+
     if (existingDoc) {
       const existing = existingDoc.data()!;
+      const boundSessionId = (existing.active_session_id as string | undefined) ?? randomUUID();
+
+      if (
+        securityConfig.enforceSingleSessionLock &&
+        clientSessionId &&
+        existing.active_session_id &&
+        clientSessionId !== existing.active_session_id
+      ) {
+        await recordIntegrityEvent({
+          studentId,
+          assessmentId: topicId,
+          attemptId: existingDoc.id,
+          sessionId: clientSessionId,
+          eventType: "SESSION_CONFLICT",
+          metadata: { reason: "mismatched_resume_session" },
+          tx,
+        });
+        throw Errors.conflict(
+          "This assessment is already open in another browser session.",
+          "SESSION_CONFLICT"
+        );
+      }
 
       if (!unlockSnap.exists && isFirstTopic) {
         tx.set(unlockRef, {
@@ -156,12 +297,31 @@ export async function startOrResumeTopicAssessment(
         },
         { merge: true }
       );
-      tx.update(existingDoc.ref, { last_heartbeat_at: now });
+      tx.set(
+        globalLockRef,
+        {
+          student_id: studentId,
+          topic_id: topicId,
+          active_attempt_id: existingDoc.id,
+          active_session_id: boundSessionId,
+          updated_at: now,
+        },
+        { merge: true }
+      );
+      tx.update(existingDoc.ref, {
+        last_heartbeat_at: now,
+        active_session_id: boundSessionId,
+        lifecycle_state: "ACTIVE",
+      });
 
       return {
         attemptId: existingDoc.id,
+        sessionId: boundSessionId,
+        studentDisplayName,
+        securityConfig,
         resumed: true,
         status: existing.status as string,
+        lifecycleState: "ACTIVE" as const,
         attemptNumber: Number(existing.attempt_number),
         questionSnapshot: (existing.question_snapshot as string[]) ?? [],
         questionTimings:
@@ -222,14 +382,26 @@ export async function startOrResumeTopicAssessment(
       .map((q) => q.id);
 
     let maxAttemptNum = 0;
+    let hasTerminatedAttempt = false;
     for (const d of allAttemptsSnap.docs) {
-      const n = Number(d.data().attempt_number ?? 0);
+      const data = d.data();
+      const n = Number(data.attempt_number ?? 0);
       if (n > maxAttemptNum) maxAttemptNum = n;
+      const state = resolveLifecycleStateFromAttemptDoc(data);
+      if (state === "TERMINATED") hasTerminatedAttempt = true;
+    }
+
+    if (hasTerminatedAttempt && !securityConfig.allowRetakeAfterTermination) {
+      throw Errors.forbidden(
+        "A previous attempt for this topic was terminated. Please contact an administrator to permit a retake.",
+        "RETAKE_LOCKED_AFTER_TERMINATION"
+      );
     }
 
     const isRetake = maxAttemptNum >= 1;
     if (
       isRetake ||
+      securityConfig.shuffleQuestionsOnAllAttempts ||
       topicData.assessment_config?.shuffle_questions ||
       (typeof questionCount === "number" && questionCount < orderedQIds.length)
     ) {
@@ -269,6 +441,7 @@ export async function startOrResumeTopicAssessment(
         ? new Date(Date.now() + totalAllocatedSeconds * 1000).toISOString()
         : null;
 
+    const sessionId = randomUUID();
     const newAttemptRef = db.collection("assessment_attempts").doc();
     const newAttemptData = {
       student_id: studentId,
@@ -277,6 +450,10 @@ export async function startOrResumeTopicAssessment(
       question_set_id: activeSet.id,
       attempt_number: maxAttemptNum + 1,
       status: "in_progress",
+      lifecycle_state: "ACTIVE",
+      active_session_id: sessionId,
+      termination_reason: null,
+      terminated_at: null,
       question_snapshot: orderedQIds,
       question_timings: questionTimings,
       difficulty_timings_snapshot: timingsConfig,
@@ -305,11 +482,38 @@ export async function startOrResumeTopicAssessment(
       },
       { merge: true }
     );
+    tx.set(
+      globalLockRef,
+      {
+        student_id: studentId,
+        topic_id: topicId,
+        active_attempt_id: newAttemptRef.id,
+        active_session_id: sessionId,
+        updated_at: now,
+      },
+      { merge: true }
+    );
+    await recordIntegrityEvent({
+      studentId,
+      assessmentId: topicId,
+      attemptId: newAttemptRef.id,
+      sessionId,
+      eventType: "ASSESSMENT_STARTED",
+      metadata: {
+        attemptNumber: newAttemptData.attempt_number,
+        totalQuestions: orderedQIds.length,
+      },
+      tx,
+    });
 
     return {
       attemptId: newAttemptRef.id,
+      sessionId,
+      studentDisplayName,
+      securityConfig,
       resumed: false,
       status: "in_progress",
+      lifecycleState: "ACTIVE" as const,
       attemptNumber: newAttemptData.attempt_number,
       questionSnapshot: orderedQIds,
       questionTimings,
@@ -335,7 +539,9 @@ export async function startOrResumeTopicAssessment(
   const [questions, responsesSnap] = await Promise.all([
     fetchSanitizedQuestionsByIds(txResult.questionSnapshot, {
       shuffleOptionsSeedPrefix:
-        txResult.attemptNumber > 1 ? txResult.attemptId : undefined,
+        txResult.securityConfig.shuffleOptionsOnAllAttempts || txResult.attemptNumber > 1
+          ? txResult.attemptId
+          : undefined,
     }),
     db
       .collection("assessment_responses")
@@ -363,8 +569,12 @@ export async function startOrResumeTopicAssessment(
 
   return {
     attemptId: txResult.attemptId,
+    sessionId: txResult.sessionId,
+    studentDisplayName: txResult.studentDisplayName,
+    securityConfig: txResult.securityConfig,
     resumed: txResult.resumed,
     status: txResult.status,
+    lifecycleState: txResult.lifecycleState,
     attemptNumber: txResult.attemptNumber,
     totalAllocatedSeconds: txResult.totalAllocatedSeconds,
     deadlineAt: txResult.deadlineAt,
@@ -388,6 +598,7 @@ export async function submitAssessmentAnswer(params: {
   answer: SubmittedAnswerPayload;
   timeSpentSeconds: number;
   idempotencyKey?: string;
+  sessionId?: string;
 }): Promise<AnswerVerificationResult> {
   const db = getAdminDb();
 
@@ -443,8 +654,32 @@ export async function submitAssessmentAnswer(params: {
       };
     }
 
-    if (attempt.status !== "in_progress") {
-      throw Errors.conflict("This assessment is already completed", "ATTEMPT_NOT_IN_PROGRESS");
+    const currentState = resolveLifecycleStateFromAttemptDoc(attempt);
+    if (currentState !== "ACTIVE" || attempt.status !== "in_progress") {
+      throw Errors.conflict(
+        `This assessment is already ${currentState.toLowerCase()} and cannot accept answers.`,
+        "ATTEMPT_NOT_IN_PROGRESS"
+      );
+    }
+
+    if (
+      params.sessionId &&
+      attempt.active_session_id &&
+      params.sessionId !== attempt.active_session_id
+    ) {
+      await recordIntegrityEvent({
+        studentId: params.studentId,
+        assessmentId: String(attempt.topic_id),
+        attemptId: params.attemptId,
+        sessionId: params.sessionId,
+        eventType: "SESSION_CONFLICT",
+        metadata: { reason: "mismatched_submit_session" },
+        tx,
+      });
+      throw Errors.conflict(
+        "Your session is no longer active. Another session or termination invalidated it.",
+        "SESSION_CONFLICT"
+      );
     }
 
     const deadlineAtMs = attempt.deadline_at ? Date.parse(String(attempt.deadline_at)) : null;
@@ -624,6 +859,7 @@ export async function submitAssessmentAnswer(params: {
 
     tx.update(attemptRef, {
       status: "completed",
+      lifecycle_state: "SUBMITTED",
       answered_count: answeredCount,
       correct_count: correctCount,
       incorrect_count: incorrectCount,
@@ -646,6 +882,25 @@ export async function submitAssessmentAnswer(params: {
       },
       { merge: true }
     );
+    tx.set(
+      db.collection("student_active_assessment_locks").doc(params.studentId),
+      {
+        student_id: params.studentId,
+        active_attempt_id: null,
+        active_session_id: null,
+        updated_at: now,
+      },
+      { merge: true }
+    );
+    await recordIntegrityEvent({
+      studentId: params.studentId,
+      assessmentId: topicId,
+      attemptId: params.attemptId,
+      sessionId: (attempt.active_session_id as string | null) ?? null,
+      eventType: "ASSESSMENT_SUBMITTED",
+      metadata: { scorePercentage: finalScore, isQualified: qualified },
+      tx,
+    });
 
     // RULE A: Latest completed attempt determines latest_qualified
     tx.set(
@@ -1092,14 +1347,16 @@ export async function expireAssessmentAttempt(
         0
       ) + Number(attempt.active_duration_seconds ?? 0);
 
+    const nextLifecycle = allowEarlyFinish ? "SUBMITTED" : "EXPIRED";
     tx.update(attemptRef, {
       status: "completed",
+      lifecycle_state: nextLifecycle,
       answered_count: answeredCount,
       correct_count: correctCount,
       incorrect_count: incorrectCount,
       score_percentage: finalScore,
       is_qualified: qualified,
-      expired_by_deadline: true,
+      expired_by_deadline: !allowEarlyFinish,
       completed_at: now,
       last_heartbeat_at: now,
     });
@@ -1114,6 +1371,25 @@ export async function expireAssessmentAttempt(
       },
       { merge: true }
     );
+    tx.set(
+      db.collection("student_active_assessment_locks").doc(studentId),
+      {
+        student_id: studentId,
+        active_attempt_id: null,
+        active_session_id: null,
+        updated_at: now,
+      },
+      { merge: true }
+    );
+    await recordIntegrityEvent({
+      studentId,
+      assessmentId: topicId,
+      attemptId,
+      sessionId: (attempt.active_session_id as string | null) ?? null,
+      eventType: allowEarlyFinish ? "ASSESSMENT_SUBMITTED" : "ASSESSMENT_EXPIRED",
+      metadata: { scorePercentage: finalScore, isQualified: qualified, earlyFinish: allowEarlyFinish },
+      tx,
+    });
 
     tx.set(
       db.collection("student_topic_progress").doc(`${studentId}__${topicId}`),
@@ -1225,29 +1501,46 @@ export async function expireAssessmentAttempt(
  * If so, resumes and returns it; otherwise returns topic metadata & available question count
  * so the UI can let the student choose their question count (30-100) before starting.
  */
-export async function getAssessmentEntryState(studentId: string, topicId: string) {
+export async function getAssessmentEntryState(
+  studentId: string,
+  topicId: string,
+  clientSessionId?: string
+) {
   const db = getAdminDb();
-  const [topicSnap, inProgressSnap, lockSnap, setsSnap] = await Promise.all([
-    db.collection("topics").doc(topicId).get(),
-    db
-      .collection("assessment_attempts")
-      .where("student_id", "==", studentId)
-      .where("topic_id", "==", topicId)
-      .where("status", "==", "in_progress")
-      .limit(1)
-      .get(),
-    db.collection("student_topic_locks").doc(`${studentId}__${topicId}`).get(),
-    db
-      .collection("question_sets")
-      .where("topic_id", "==", topicId)
-      .where("is_published", "==", true)
-      .where("is_active", "==", true)
-      .get(),
-  ]);
+  const [topicSnap, inProgressSnap, lockSnap, setsSnap, securitySnap, allTopicAttemptsSnap] =
+    await Promise.all([
+      db.collection("topics").doc(topicId).get(),
+      db
+        .collection("assessment_attempts")
+        .where("student_id", "==", studentId)
+        .where("topic_id", "==", topicId)
+        .where("status", "==", "in_progress")
+        .limit(1)
+        .get(),
+      db.collection("student_topic_locks").doc(`${studentId}__${topicId}`).get(),
+      db
+        .collection("question_sets")
+        .where("topic_id", "==", topicId)
+        .where("is_published", "==", true)
+        .where("is_active", "==", true)
+        .get(),
+      db.collection("platform_settings").doc(ASSESSMENT_SECURITY_DOC_ID).get(),
+      db
+        .collection("assessment_attempts")
+        .where("student_id", "==", studentId)
+        .where("topic_id", "==", topicId)
+        .get(),
+    ]);
 
   if (!topicSnap.exists || !topicSnap.data()?.is_published) {
     throw Errors.notFound("Topic not found", "TOPIC_NOT_FOUND");
   }
+
+  const securityConfig = normalizeAssessmentSecurityConfig(
+    securitySnap.exists
+      ? (securitySnap.data()?.value as Record<string, unknown> | undefined)
+      : undefined
+  );
 
   const lockedAttemptId = lockSnap.exists
     ? (lockSnap.data()?.active_attempt_id as string | null | undefined)
@@ -1259,9 +1552,19 @@ export async function getAssessmentEntryState(studentId: string, topicId: string
   }
 
   if (hasActive) {
-    const activeSession = await startOrResumeTopicAssessment(studentId, topicId);
+    const activeSession = await startOrResumeTopicAssessment(
+      studentId,
+      topicId,
+      undefined,
+      clientSessionId
+    );
     return { activeSession, topicInfo: null };
   }
+
+  const hasTerminatedAttempt = allTopicAttemptsSnap.docs.some(
+    (d) => resolveLifecycleStateFromAttemptDoc(d.data()) === "TERMINATED"
+  );
+  const retakeBlocked = hasTerminatedAttempt && !securityConfig.allowRetakeAfterTermination;
 
   const topicData = topicSnap.data()!;
   const subjectId = String(topicData.subject_id);
@@ -1294,15 +1597,22 @@ export async function getAssessmentEntryState(studentId: string, topicId: string
       subjectTitle: String(subjectSnap.data()?.title ?? ""),
       masteryThreshold: Number(topicData.mastery_threshold ?? 90),
       availableQuestionsCount,
+      securityConfig,
+      retakeBlocked,
     },
   };
 }
 
 /**
- * Terminates an in-progress assessment attempt without recording it as completed
- * so it never appears in student history or affects progression/mastery.
+ * Terminates an in-progress assessment attempt atomically without recording it as completed
+ * so it never appears in student history or qualifies for 90% mastery.
  */
-export async function terminateAssessmentAttempt(studentId: string, attemptId: string) {
+export async function terminateAssessmentAttempt(
+  studentId: string,
+  attemptId: string,
+  reason: TerminationReason = "USER_EXIT",
+  sessionId?: string
+) {
   const db = getAdminDb();
 
   return db.runTransaction(async (tx) => {
@@ -1314,17 +1624,41 @@ export async function terminateAssessmentAttempt(studentId: string, attemptId: s
     }
 
     const attempt = attemptSnap.data()!;
-    if (attempt.status !== "in_progress") {
-      return { terminated: attempt.status === "abandoned" };
+    const currentState = resolveLifecycleStateFromAttemptDoc(attempt);
+    if (currentState !== "ACTIVE" || attempt.status !== "in_progress") {
+      return {
+        terminated: currentState === "TERMINATED" || currentState === "ABANDONED",
+        alreadyTerminal: true,
+        lifecycleState: currentState,
+        terminationReason: (attempt.termination_reason as string | null) ?? null,
+      };
     }
+
+    if (sessionId && attempt.active_session_id && sessionId !== attempt.active_session_id) {
+      await recordIntegrityEvent({
+        studentId,
+        assessmentId: String(attempt.topic_id),
+        attemptId,
+        sessionId,
+        eventType: "SESSION_CONFLICT",
+        metadata: { reason: "mismatched_terminate_session" },
+        tx,
+      });
+      throw Errors.conflict("Session mismatch on termination request.", "SESSION_CONFLICT");
+    }
+
+    assertValidLifecycleTransition(currentState, "TERMINATED");
 
     const topicId = String(attempt.topic_id);
     const lockRef = db.collection("student_topic_locks").doc(`${studentId}__${topicId}`);
-    const lockSnap = await tx.get(lockRef);
+    const globalLockRef = db.collection("student_active_assessment_locks").doc(studentId);
+    const [lockSnap, globalLockSnap] = await Promise.all([tx.get(lockRef), tx.get(globalLockRef)]);
     const now = new Date().toISOString();
 
     tx.update(attemptRef, {
-      status: "abandoned",
+      status: "terminated",
+      lifecycle_state: "TERMINATED",
+      termination_reason: reason,
       terminated_at: now,
       last_heartbeat_at: now,
     });
@@ -1335,7 +1669,41 @@ export async function terminateAssessmentAttempt(studentId: string, attemptId: s
         updated_at: now,
       });
     }
+    if (globalLockSnap.exists && globalLockSnap.data()?.active_attempt_id === attemptId) {
+      tx.update(globalLockRef, {
+        active_attempt_id: null,
+        active_session_id: null,
+        updated_at: now,
+      });
+    }
 
-    return { terminated: true };
+    if (reason === "APP_OR_TAB_EXIT" || reason === "FULLSCREEN_EXIT") {
+      await recordIntegrityEvent({
+        studentId,
+        assessmentId: topicId,
+        attemptId,
+        sessionId: (attempt.active_session_id as string | null) ?? null,
+        eventType: reason,
+        metadata: { terminationTriggered: true },
+        tx,
+      });
+    }
+
+    await recordIntegrityEvent({
+      studentId,
+      assessmentId: topicId,
+      attemptId,
+      sessionId: (attempt.active_session_id as string | null) ?? null,
+      eventType: "ASSESSMENT_TERMINATED",
+      metadata: { reason },
+      tx,
+    });
+
+    return {
+      terminated: true,
+      alreadyTerminal: false,
+      lifecycleState: "TERMINATED" as const,
+      terminationReason: reason,
+    };
   });
 }

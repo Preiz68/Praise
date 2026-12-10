@@ -18,6 +18,9 @@ import {
   Flag,
   LogOut,
   AlertTriangle,
+  ShieldAlert,
+  Maximize2,
+  WifiOff,
 } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -37,19 +40,34 @@ import {
   FadeSlideIn,
 } from "@/components/motion/MotionPrimitives";
 import { QuestionRenderer } from "@/components/assessment/QuestionRenderer";
+import { AssessmentWatermark } from "@/components/assessment/AssessmentWatermark";
 import { useActiveHeartbeat } from "@/hooks/useActiveHeartbeat";
 import { useInactivityTimeout } from "@/hooks/useInactivityTimeout";
-import { useQuizLeaveGuard } from "@/hooks/useQuizLeaveGuard";
+import {
+  isFullscreenSupported,
+  tryEnterFullscreen,
+  tryExitFullscreen,
+  useAssessmentSecurity,
+  type PendingExitIntent,
+} from "@/hooks/useAssessmentSecurity";
 import { useQuestionAnswerState } from "@/hooks/useQuestionAnswerState";
 import { apiFetch } from "@/lib/http/client";
 import { cn } from "@/lib/utils/cn";
 import { formatDuration, formatPercent } from "@/lib/utils/format";
+import {
+  DEFAULT_ASSESSMENT_SECURITY_CONFIG,
+  type AssessmentSecurityConfig,
+} from "@/modules/assessment-security/config";
 import type { AnswerVerificationResult, SanitizedQuestionDTO } from "@/types/domain";
 
 interface InitialSession {
   attemptId: string;
+  sessionId?: string;
+  studentDisplayName?: string;
+  securityConfig?: AssessmentSecurityConfig;
   resumed: boolean;
   status: string;
+  lifecycleState?: string;
   attemptNumber: number;
   totalAllocatedSeconds?: number;
   deadlineAt?: string | null;
@@ -78,16 +96,23 @@ interface TopicEntryInfo {
   subjectTitle: string;
   masteryThreshold: number;
   availableQuestionsCount: number;
+  securityConfig?: AssessmentSecurityConfig;
+  retakeBlocked?: boolean;
 }
+
+const SESSION_KEY_PREFIX = "praevail_assess_session_";
 
 export function AssessmentRunner({ topicId }: { topicId: string }) {
   const router = useRouter();
   const [session, setSession] = useState<InitialSession | null>(null);
   const [topicInfo, setTopicInfo] = useState<TopicEntryInfo | null>(null);
   const [selectedQuestionCount, setSelectedQuestionCount] = useState(30);
+  const [securityAcknowledged, setSecurityAcknowledged] = useState(false);
   const [startingQuiz, setStartingQuiz] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [terminatedReason, setTerminatedReason] = useState<string | null>(null);
+  const [pendingExitIntent, setPendingExitIntent] = useState<PendingExitIntent | null>(null);
 
   const [currentIndex, setCurrentIndex] = useState(0);
   const {
@@ -113,7 +138,6 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
   const [finishingEarly, setFinishingEarly] = useState(false);
   const [inactivityEnded, setInactivityEnded] = useState(false);
   const [exitDialogOpen, setExitDialogOpen] = useState(false);
-  const [leftInterfaceTriggered, setLeftInterfaceTriggered] = useState(false);
   const [exitingQuiz, setExitingQuiz] = useState(false);
   const clockOffsetRef = useRef<number>(0);
   const expireTriggeredRef = useRef<boolean>(false);
@@ -150,11 +174,15 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
       setLastFeedback(null);
       setInactivityEnded(false);
       setExitDialogOpen(false);
-      setLeftInterfaceTriggered(false);
+      setPendingExitIntent(null);
+      setTerminatedReason(null);
+      if (data.sessionId && typeof window !== "undefined") {
+        window.sessionStorage.setItem(`${SESSION_KEY_PREFIX}${topicId}`, data.sessionId);
+      }
       questionStartRef.current = Date.now();
       idempotencyKeyRef.current = crypto.randomUUID();
     },
-    [resetAnswerInputs]
+    [resetAnswerInputs, topicId]
   );
 
   const startSession = useCallback(
@@ -164,13 +192,25 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
         setLoadError("Please select between 30 and 100 questions.");
         return;
       }
+      const cfg = topicInfo?.securityConfig ?? DEFAULT_ASSESSMENT_SECURITY_CONFIG;
+      if (cfg.requireFullscreen && isFullscreenSupported()) {
+        await tryEnterFullscreen();
+      }
       setStartingQuiz(true);
       setLoadError(null);
       setLastFeedback(null);
       try {
+        const storedSessionId =
+          typeof window !== "undefined"
+            ? (window.sessionStorage.getItem(`${SESSION_KEY_PREFIX}${topicId}`) ?? undefined)
+            : undefined;
         const data = await apiFetch<InitialSession>("/api/assessments/start", {
           method: "POST",
-          body: JSON.stringify({ topicId, questionCount: targetCount }),
+          body: JSON.stringify({
+            topicId,
+            questionCount: targetCount,
+            ...(storedSessionId ? { sessionId: storedSessionId } : {}),
+          }),
         });
         applyLoadedSession(data);
       } catch (err) {
@@ -179,13 +219,20 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
         setStartingQuiz(false);
       }
     },
-    [topicId, selectedQuestionCount, applyLoadedSession]
+    [topicId, selectedQuestionCount, topicInfo?.securityConfig, applyLoadedSession]
   );
 
   useEffect(() => {
     let active = true;
+    const storedSessionId =
+      typeof window !== "undefined"
+        ? (window.sessionStorage.getItem(`${SESSION_KEY_PREFIX}${topicId}`) ?? undefined)
+        : undefined;
+    const qs = new URLSearchParams({ topicId });
+    if (storedSessionId) qs.set("sessionId", storedSessionId);
+
     apiFetch<{ activeSession: InitialSession | null; topicInfo: TopicEntryInfo | null }>(
-      `/api/assessments/start?topicId=${encodeURIComponent(topicId)}`
+      `/api/assessments/start?${qs.toString()}`
     )
       .then((data) => {
         if (!active) return;
@@ -209,12 +256,40 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
   }, [topicId, applyLoadedSession]);
 
   const isCompleted = session?.status === "completed";
+  const isTerminated = Boolean(
+    terminatedReason ||
+      session?.status === "terminated" ||
+      session?.status === "abandoned" ||
+      session?.lifecycleState === "TERMINATED" ||
+      session?.lifecycleState === "ABANDONED"
+  );
+  const isActiveQuiz = Boolean(session && !isCompleted && !isTerminated);
+  const activeSecurityConfig =
+    session?.securityConfig ?? topicInfo?.securityConfig ?? DEFAULT_ASSESSMENT_SECURITY_CONFIG;
+
+  const handleServerOrClientTerminated = useCallback(
+    (reason: string | null) => {
+      if (typeof window !== "undefined") {
+        window.sessionStorage.removeItem(`${SESSION_KEY_PREFIX}${topicId}`);
+      }
+      setExitDialogOpen(false);
+      setPendingExitIntent(null);
+      setTerminatedReason(reason || "APP_OR_TAB_EXIT");
+      setSession((prev) =>
+        prev ? { ...prev, status: "terminated", lifecycleState: "TERMINATED" } : null
+      );
+      void tryExitFullscreen();
+    },
+    [topicId]
+  );
 
   useActiveHeartbeat({
-    enabled: Boolean(session && !isCompleted),
+    enabled: isActiveQuiz,
     subjectId: session?.topic?.subjectId ?? null,
     topicId,
     attemptId: session?.attemptId ?? null,
+    sessionId: session?.sessionId ?? null,
+    onServerTerminated: handleServerOrClientTerminated,
   });
 
   useEffect(() => {
@@ -317,6 +392,7 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
           body: JSON.stringify({
             questionId: currentQuestion.id,
             idempotencyKey: idempotencyKeyRef.current,
+            ...(session.sessionId ? { sessionId: session.sessionId } : {}),
             timeSpentSeconds,
             answer: payload,
           }),
@@ -453,33 +529,61 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
     }
   }, [session, finalizeAttempt]);
 
+  const {
+    isOffline,
+    isFullscreen,
+    suppressNextExitDetection,
+  } = useAssessmentSecurity({
+    enabled: isActiveQuiz,
+    attemptId: session?.attemptId ?? null,
+    assessmentId: topicId,
+    sessionId: session?.sessionId ?? null,
+    securityConfig: activeSecurityConfig,
+    onTerminated: (reason) => handleServerOrClientTerminated(reason),
+    onPendingExitIntent: (intent) => {
+      setPendingExitIntent(intent);
+      setExitDialogOpen(true);
+    },
+  });
+
   const handleExitQuiz = useCallback(async () => {
     if (!session || exitingQuiz) return;
     setExitingQuiz(true);
     setSubmitError(null);
+    suppressNextExitDetection();
     try {
+      const reason =
+        pendingExitIntent?.type === "reload" || pendingExitIntent?.type === "navigate"
+          ? "NAVIGATION_EXIT"
+          : "USER_EXIT";
       await apiFetch(`/api/assessments/${session.attemptId}/terminate`, {
         method: "POST",
+        body: JSON.stringify({
+          reason,
+          ...(session.sessionId ? { sessionId: session.sessionId } : {}),
+        }),
       });
+      if (typeof window !== "undefined") {
+        window.sessionStorage.removeItem(`${SESSION_KEY_PREFIX}${topicId}`);
+      }
+      await tryExitFullscreen();
       setExitDialogOpen(false);
-      router.push("/subjects");
+      if (pendingExitIntent?.type === "reload") {
+        window.location.reload();
+        return;
+      }
+      const targetHref =
+        pendingExitIntent?.type === "navigate" ? pendingExitIntent.href : "/subjects";
+      router.push(targetHref);
     } catch (err) {
       setSubmitError(err instanceof Error ? err.message : "Unable to terminate quiz.");
       setExitingQuiz(false);
     }
-  }, [session, exitingQuiz, router]);
+  }, [session, exitingQuiz, suppressNextExitDetection, pendingExitIntent, topicId, router]);
 
   const { secondsRemaining: inactivitySeconds, showInactivityWarning } = useInactivityTimeout({
-    enabled: Boolean(session && !isCompleted),
+    enabled: isActiveQuiz,
     onTimeout: handleInactivityTimeout,
-  });
-
-  useQuizLeaveGuard({
-    enabled: Boolean(session && !isCompleted && !exitDialogOpen),
-    onLeaveDetected: () => {
-      setLeftInterfaceTriggered(true);
-      setExitDialogOpen(true);
-    },
   });
 
   // Keyboard shortcuts for fast, accessible MCQ selection & progression
@@ -547,6 +651,7 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
   }
 
   if (!session && topicInfo) {
+    const cfg = topicInfo.securityConfig ?? DEFAULT_ASSESSMENT_SECURITY_CONFIG;
     return (
       <Card className="mx-auto max-w-xl shadow-[var(--shadow-elevated)]">
         <CardHeader>
@@ -562,42 +667,88 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
         <CardContent className="space-y-5">
           {loadError && <Alert variant="destructive">{loadError}</Alert>}
 
-          <div className="space-y-2">
-            <div className="flex items-center justify-between text-xs">
-              <label htmlFor="assess-question-count" className="font-medium text-foreground">
-                Number of Questions (30 – 100)
-              </label>
-              <span className="text-muted-foreground tabular-nums">
-                {topicInfo.availableQuestionsCount} published in set
-              </span>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <input
-                id="assess-question-count"
-                type="number"
-                min={30}
-                max={100}
-                step={1}
-                className="h-10 w-28 rounded-lg border border-input bg-card px-3 text-sm tabular-nums"
-                value={selectedQuestionCount}
-                onChange={(e) => setSelectedQuestionCount(Number(e.target.value))}
-              />
-              <div className="flex flex-wrap gap-1.5">
-                {[30, 50, 75, 100].map((preset) => (
-                  <Button
-                    key={preset}
-                    type="button"
-                    size="sm"
-                    variant={selectedQuestionCount === preset ? "default" : "outline"}
-                    onClick={() => setSelectedQuestionCount(preset)}
-                    className="tabular-nums"
-                  >
-                    {preset}
-                  </Button>
-                ))}
+          {topicInfo.retakeBlocked ? (
+            <Alert variant="destructive" className="space-y-1">
+              <p className="font-semibold">Retake Restricted</p>
+              <p className="text-xs">
+                A previous attempt for this topic was terminated. Please contact an administrator
+                if you believe this happened accidentally.
+              </p>
+            </Alert>
+          ) : (
+            <>
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-xs">
+                  <label htmlFor="assess-question-count" className="font-medium text-foreground">
+                    Number of Questions (30 – 100)
+                  </label>
+                  <span className="text-muted-foreground tabular-nums">
+                    {topicInfo.availableQuestionsCount} published in set
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    id="assess-question-count"
+                    type="number"
+                    min={30}
+                    max={100}
+                    step={1}
+                    className="h-10 w-28 rounded-lg border border-input bg-card px-3 text-sm tabular-nums"
+                    value={selectedQuestionCount}
+                    onChange={(e) => setSelectedQuestionCount(Number(e.target.value))}
+                  />
+                  <div className="flex flex-wrap gap-1.5">
+                    {[30, 50, 75, 100].map((preset) => (
+                      <Button
+                        key={preset}
+                        type="button"
+                        size="sm"
+                        variant={selectedQuestionCount === preset ? "default" : "outline"}
+                        onClick={() => setSelectedQuestionCount(preset)}
+                        className="tabular-nums"
+                      >
+                        {preset}
+                      </Button>
+                    ))}
+                  </div>
+                </div>
               </div>
-            </div>
-          </div>
+
+              {/* Pre-Start Security Notice */}
+              <div className="rounded-xl border border-amber-200/90 bg-amber-50/65 p-4 space-y-2.5 text-xs text-amber-950">
+                <div className="flex items-center gap-2 font-semibold text-sm">
+                  <ShieldAlert className="h-4 w-4 text-amber-700 shrink-0" />
+                  <span>Assessment Integrity Rules</span>
+                </div>
+                <ul className="list-disc pl-5 space-y-1 text-amber-900/90">
+                  <li>Do not switch applications, switch browser tabs, or minimize the window.</li>
+                  <li>
+                    {cfg.strictExitTermination
+                      ? "Leaving the assessment screen will immediately terminate your attempt."
+                      : "Stay on the assessment screen until you submit."}
+                  </li>
+                  {cfg.requireFullscreen && (
+                    <li>
+                      Fullscreen mode is required{cfg.terminateOnFullscreenExit ? " and exiting fullscreen will terminate the attempt" : ""}.
+                    </li>
+                  )}
+                  <li>Unanswered questions receive no marks.</li>
+                  <li>Terminated assessments cannot be resumed or qualified for mastery.</li>
+                </ul>
+                <label className="flex items-start gap-2 pt-1 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={securityAcknowledged}
+                    onChange={(e) => setSecurityAcknowledged(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 rounded border-amber-400 accent-primary"
+                  />
+                  <span className="font-medium text-foreground">
+                    I understand these rules and am ready to start the assessment.
+                  </span>
+                </label>
+              </div>
+            </>
+          )}
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
             <Button variant="ghost" asChild>
@@ -606,13 +757,19 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
                 Back to Subjects
               </Link>
             </Button>
-            <Button
-              onClick={() => startSession()}
-              disabled={startingQuiz || topicInfo.availableQuestionsCount === 0}
-            >
-              {startingQuiz && <Loader2 className="h-4 w-4 animate-spin" />}
-              {startingQuiz ? "Starting..." : "Start Quiz"}
-            </Button>
+            {!topicInfo.retakeBlocked && (
+              <Button
+                onClick={() => startSession()}
+                disabled={
+                  startingQuiz ||
+                  topicInfo.availableQuestionsCount === 0 ||
+                  !securityAcknowledged
+                }
+              >
+                {startingQuiz && <Loader2 className="h-4 w-4 animate-spin" />}
+                {startingQuiz ? "Starting..." : "Start Assessment"}
+              </Button>
+            )}
           </div>
         </CardContent>
       </Card>
@@ -639,6 +796,51 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
   }
 
   const threshold = session.topic?.masteryThreshold ?? 90;
+
+  if (isTerminated) {
+    const reasonText =
+      terminatedReason === "APP_OR_TAB_EXIT"
+        ? "The assessment window or tab became hidden."
+        : terminatedReason === "FULLSCREEN_EXIT"
+          ? "Fullscreen mode was exited during the assessment."
+          : terminatedReason === "HEARTBEAT_EXPIRED"
+            ? "Your active session lease expired after losing connection."
+            : terminatedReason === "SESSION_CONFLICT"
+              ? "Another session attempted to access this assessment."
+              : "The assessment was terminated before completion.";
+
+    return (
+      <FadeSlideIn className="mx-auto max-w-xl space-y-5">
+        <Card className="overflow-hidden border-destructive/30 shadow-[var(--shadow-elevated)]">
+          <div className="border-b border-destructive/20 bg-red-50/70 px-6 py-5">
+            <div className="flex items-center gap-2 text-destructive">
+              <ShieldAlert className="h-5 w-5" />
+              <Badge variant="destructive">Attempt Terminated</Badge>
+            </div>
+            <h1 className="mt-3 text-xl font-bold tracking-tight text-foreground">
+              Assessment Terminated
+            </h1>
+            <p className="mt-1 text-sm text-muted-foreground">{reasonText}</p>
+          </div>
+          <CardContent className="space-y-4 pt-5 text-sm">
+            <p className="text-muted-foreground">
+              Terminated attempts cannot be resumed, do not qualify for the {threshold}% mastery
+              requirement, and are excluded from your completed assessment history. If you believe
+              this occurred accidentally, please contact an administrator.
+            </p>
+            <div className="flex flex-wrap gap-2.5 pt-1">
+              <Button variant="outline" asChild>
+                <Link href="/subjects">
+                  <ArrowLeft className="h-4 w-4" />
+                  Return to Curriculum
+                </Link>
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+      </FadeSlideIn>
+    );
+  }
 
   if (isCompleted) {
     const qualified = session.scorePercentage >= threshold;
@@ -796,7 +998,7 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
             <button
               type="button"
               onClick={() => {
-                setLeftInterfaceTriggered(false);
+                setPendingExitIntent({ type: "navigate", href: "/subjects" });
                 setExitDialogOpen(true);
               }}
               className="inline-flex items-center gap-1 hover:text-foreground transition-colors cursor-pointer"
@@ -845,7 +1047,7 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
             variant="outline"
             size="sm"
             onClick={() => {
-              setLeftInterfaceTriggered(false);
+              setPendingExitIntent({ type: "exit" });
               setExitDialogOpen(true);
             }}
             disabled={finishingEarly || exitingQuiz}
@@ -854,8 +1056,31 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
             <LogOut className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">Exit Quiz</span>
           </Button>
+          {activeSecurityConfig.requireFullscreen &&
+            isFullscreenSupported() &&
+            !isFullscreen && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => void tryEnterFullscreen()}
+                title="Enter fullscreen"
+              >
+                <Maximize2 className="h-3.5 w-3.5" />
+              </Button>
+            )}
         </div>
       </div>
+
+      {isOffline && (
+        <Alert variant="warning" className="flex items-center gap-2.5 text-xs">
+          <WifiOff className="h-4 w-4 shrink-0 text-amber-700" />
+          <span>
+            Connection lost. Your previously confirmed answers are preserved; reconnect to submit
+            new responses.
+          </span>
+        </Alert>
+      )}
 
       {showInactivityWarning && (
         <Alert variant="warning" className="flex items-center gap-2.5 text-xs">
@@ -870,8 +1095,14 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
       {/* Question Card */}
       {currentQuestion && (
         <AnimatedQuestionTransition questionKey={currentQuestion.id}>
-          <Card className="shadow-[var(--shadow-elevated)]">
-            <CardContent className="space-y-6 pt-6">
+          <Card className="relative overflow-hidden shadow-[var(--shadow-elevated)]">
+            <AssessmentWatermark
+              studentName={session.studentDisplayName ?? "Student"}
+              assessmentId={topicId}
+              sessionId={session.sessionId ?? session.attemptId}
+              visible={activeSecurityConfig.showWatermark}
+            />
+            <CardContent className="relative z-20 space-y-6 pt-6">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-medium text-muted-foreground">
                 <span className="tabular-nums">
                   Question <strong className="text-foreground">{currentIndex + 1}</strong> of{" "}
@@ -881,7 +1112,8 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
 
               <QuestionRenderer
                 question={currentQuestion}
-                disabled={submitting || isCurrentAnswered}
+                disabled={submitting || isCurrentAnswered || isOffline}
+                protectedMode={true}
                 selectedOptionId={selectedOptionId}
                 onSelectOption={setSelectedOptionId}
                 textAnswer={textAnswer}
@@ -1039,17 +1271,19 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
         open={exitDialogOpen}
         onOpenChange={(open) => {
           setExitDialogOpen(open);
-          if (!open) setLeftInterfaceTriggered(false);
+          if (!open) setPendingExitIntent(null);
         }}
       >
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle>
-              {leftInterfaceTriggered ? "You Left the Quiz Interface" : "Terminate Quiz?"}
+              {pendingExitIntent?.type === "reload"
+                ? "Reload Assessment?"
+                : "Exit Assessment?"}
             </DialogTitle>
             <DialogDescription>
-              Do you want to terminate this quiz, or continue in case leaving was a mistake?
-              Terminated quizzes are discarded and will not appear in your history.
+              Leaving or reloading the assessment may result in termination. Terminated attempts
+              cannot be resumed and will not appear in your history.
             </DialogDescription>
           </DialogHeader>
           <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
@@ -1058,11 +1292,11 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
               variant="outline"
               onClick={() => {
                 setExitDialogOpen(false);
-                setLeftInterfaceTriggered(false);
+                setPendingExitIntent(null);
               }}
               disabled={exitingQuiz}
             >
-              Continue Quiz
+              Continue Assessment
             </Button>
             <Button
               type="button"
@@ -1075,7 +1309,7 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
               ) : (
                 <LogOut className="h-4 w-4" />
               )}
-              {exitingQuiz ? "Terminating..." : "Terminate Quiz"}
+              {exitingQuiz ? "Terminating..." : "Exit Assessment"}
             </Button>
           </div>
         </DialogContent>

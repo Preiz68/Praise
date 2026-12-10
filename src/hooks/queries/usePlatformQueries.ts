@@ -126,6 +126,19 @@ export function useUpdateAdminSettingsMutation() {
         hard: number;
         very_hard: number;
       };
+      assessmentSecurity?: {
+        strictExitTermination?: boolean;
+        requireFullscreen?: boolean;
+        terminateOnFullscreenExit?: boolean;
+        enforceSingleSessionLock?: boolean;
+        shuffleQuestionsOnAllAttempts?: boolean;
+        shuffleOptionsOnAllAttempts?: boolean;
+        showWatermark?: boolean;
+        heartbeatTimeoutSeconds?: number;
+        exitGracePeriodSeconds?: number;
+        allowRetakeAfterTermination?: boolean;
+        applyToPracticeMode?: boolean;
+      };
     }) =>
       apiFetch<{ ok: boolean }>("/api/admin/settings", {
         method: "PATCH",
