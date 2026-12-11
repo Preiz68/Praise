@@ -39,6 +39,7 @@ import {
   useBulkQuestionActionMutation,
   useCreateQuestionSetMutation,
   useDeleteQuestionMutation,
+  useUpdateQuestionSetMutation,
 } from "@/hooks/queries/useAdminQueries";
 
 const PAGE_SIZE = 25;
@@ -85,6 +86,7 @@ export default function AdminQuestionBankStudioPage() {
   const deleteMutation = useDeleteQuestionMutation();
   const bulkMutation = useBulkQuestionActionMutation();
   const createSetMutation = useCreateQuestionSetMutation();
+  const updateSetMutation = useUpdateQuestionSetMutation();
 
   const subjects = subjectsQuery.data?.subjects ?? [];
   const allSets = useMemo(() => allSetsQuery.data?.questionSets ?? [], [allSetsQuery.data]);
@@ -172,6 +174,7 @@ export default function AdminQuestionBankStudioPage() {
         topicId,
         title: newSetTitle.trim(),
         isActive: true,
+        isPublished: true,
       });
       if (data.questionSet) {
         setNewSetTitle("");
@@ -257,6 +260,38 @@ export default function AdminQuestionBankStudioPage() {
           <>
             <ChevronRight className="h-3.5 w-3.5 text-muted-foreground" />
             <Badge variant="default">{activeSet.title}</Badge>
+            <Badge variant={activeSet.is_published ? "success" : "warning"}>
+              {activeSet.is_published ? "Set Published" : "Set Unpublished"}
+            </Badge>
+            {!activeSet.is_active && <Badge variant="secondary">Inactive</Badge>}
+            <Button
+              size="sm"
+              variant={activeSet.is_published ? "outline" : "default"}
+              className="h-6 px-2 text-[11px]"
+              disabled={updateSetMutation.isPending}
+              onClick={async () => {
+                setFeedback(null);
+                try {
+                  await updateSetMutation.mutateAsync({
+                    id: activeSet.id,
+                    isPublished: !activeSet.is_published,
+                  });
+                  setFeedback({
+                    type: "success",
+                    text: activeSet.is_published
+                      ? `Unpublished question set "${activeSet.title}".`
+                      : `Published question set "${activeSet.title}" — its published questions are now visible to students.`,
+                  });
+                } catch (err) {
+                  setFeedback({
+                    type: "destructive",
+                    text: err instanceof Error ? err.message : "Failed to update question set.",
+                  });
+                }
+              }}
+            >
+              {activeSet.is_published ? "Unpublish Set" : "Publish Set"}
+            </Button>
           </>
         )}
         <span className="ml-auto text-muted-foreground tabular-nums">
@@ -537,7 +572,9 @@ export default function AdminQuestionBankStudioPage() {
                       <Badge
                         variant={
                           q.status === "published"
-                            ? "success"
+                            ? q.student_visible === false
+                              ? "warning"
+                              : "success"
                             : q.status === "needs_review"
                               ? "warning"
                               : "secondary"
@@ -546,6 +583,18 @@ export default function AdminQuestionBankStudioPage() {
                       >
                         {q.status.replace("_", " ")}
                       </Badge>
+                      {q.status === "published" && q.student_visible === false && (
+                        <Badge variant="warning">
+                          Hidden:{" "}
+                          {!q.subject_is_published
+                            ? "Subject unpublished"
+                            : !q.topic_is_published
+                              ? "Topic unpublished"
+                              : !q.question_set_is_published
+                                ? "Set unpublished"
+                                : "Set inactive"}
+                        </Badge>
+                      )}
                       {(q.subject_title || q.topic_title) && (
                         <span className="text-[11px] text-muted-foreground">
                           {q.subject_title ?? "Subject"} → {q.topic_title ?? "Topic"}

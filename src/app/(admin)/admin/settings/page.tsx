@@ -14,7 +14,7 @@ import {
   DEFAULT_ASSESSMENT_SECURITY_CONFIG,
   normalizeAssessmentSecurityConfig,
   type AssessmentSecurityConfig,
-} from "@/modules/assessment-security/config";
+} from "@/modules/assessment-security/types";
 import { apiFetch } from "@/lib/http/client";
 import {
   useAdminSettingsQuery,

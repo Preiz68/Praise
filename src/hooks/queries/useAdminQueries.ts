@@ -41,6 +41,7 @@ export interface AdminQuestionSetDTO {
   topic_id: string;
   title: string;
   is_active?: boolean;
+  is_published?: boolean;
 }
 
 export interface AdminQuestionRowDTO {
@@ -54,8 +55,13 @@ export interface AdminQuestionRowDTO {
   subject_id?: string | null;
   topic_id?: string | null;
   question_set_title?: string | null;
+  question_set_is_published?: boolean;
+  question_set_is_active?: boolean;
   topic_title?: string | null;
+  topic_is_published?: boolean;
   subject_title?: string | null;
+  subject_is_published?: boolean;
+  student_visible?: boolean;
   created_at: string;
 }
 
@@ -257,14 +263,45 @@ export function useAdminQuestionSetsQuery(topicId?: string, enabled = true) {
 export function useCreateQuestionSetMutation() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (payload: { topicId: string; title: string; isActive?: boolean }) =>
+    mutationFn: (payload: {
+      topicId: string;
+      title: string;
+      isActive?: boolean;
+      isPublished?: boolean;
+    }) =>
       apiFetch<{ questionSet: AdminQuestionSetDTO }>("/api/admin/question-sets", {
         method: "POST",
-        body: JSON.stringify({ isActive: true, ...payload }),
+        body: JSON.stringify({ isActive: true, isPublished: true, ...payload }),
       }),
     onSuccess: (_data, vars) => {
       queryClient.invalidateQueries({ queryKey: ["admin", "questionSets"] });
       queryClient.invalidateQueries({ queryKey: adminQueryKeys.topics(vars.topicId) });
+    },
+  });
+}
+
+export function useUpdateQuestionSetMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: {
+      id: string;
+      title?: string;
+      description?: string;
+      isActive?: boolean;
+      isPublished?: boolean;
+    }) => {
+      const { id, ...body } = payload;
+      return apiFetch<{ questionSet: AdminQuestionSetDTO }>(
+        `/api/admin/question-sets/${encodeURIComponent(id)}`,
+        {
+          method: "PATCH",
+          body: JSON.stringify(body),
+        }
+      );
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["admin", "questionSets"] });
+      queryClient.invalidateQueries({ queryKey: adminQueryKeys.questionsPrefix });
     },
   });
 }

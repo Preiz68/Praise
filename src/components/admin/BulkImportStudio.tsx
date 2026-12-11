@@ -335,6 +335,7 @@ export function BulkImportStudio() {
           topicId,
           title: quickTitle.trim(),
           isActive: true,
+          isPublished: true,
         });
         if (data.questionSet) {
           setQuestionSetId(data.questionSet.id);

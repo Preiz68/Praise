@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { apiFetch } from "@/lib/http/client";
-import type { AssessmentSecurityConfig } from "@/modules/assessment-security/config";
+import type { AssessmentSecurityConfig } from "@/modules/assessment-security/types";
 
 export type PendingExitIntent =
   | { type: "reload" }

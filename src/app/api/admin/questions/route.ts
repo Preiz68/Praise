@@ -36,23 +36,32 @@ export const GET = createProtectedRoute(
       db.collection("subjects").get(),
     ]);
 
-    const setMap = new Map<string, { title: string; topic_id: string }>();
+    const setMap = new Map<
+      string,
+      { title: string; topic_id: string; is_published: boolean; is_active: boolean }
+    >();
     for (const d of setsSnap.docs) {
       setMap.set(d.id, {
         title: String(d.data().title ?? ""),
         topic_id: String(d.data().topic_id ?? ""),
+        is_published: d.data().is_published === true,
+        is_active: d.data().is_active === true,
       });
     }
-    const topicMap = new Map<string, { title: string; subject_id: string }>();
+    const topicMap = new Map<string, { title: string; subject_id: string; is_published: boolean }>();
     for (const d of topicsSnap.docs) {
       topicMap.set(d.id, {
         title: String(d.data().title ?? ""),
         subject_id: String(d.data().subject_id ?? ""),
+        is_published: d.data().is_published === true,
       });
     }
-    const subjectMap = new Map<string, { title: string }>();
+    const subjectMap = new Map<string, { title: string; is_published: boolean }>();
     for (const d of subjectsSnap.docs) {
-      subjectMap.set(d.id, { title: String(d.data().title ?? "") });
+      subjectMap.set(d.id, {
+        title: String(d.data().title ?? ""),
+        is_published: d.data().is_published === true,
+      });
     }
 
     let items = mapSnapDocs(questionsSnap.docs).map((q) => {
@@ -63,19 +72,34 @@ export const GET = createProtectedRoute(
       const topicMeta = topicMap.get(resolvedTopicId);
       const resolvedSubjectId = String(rec.subject_id ?? topicMeta?.subject_id ?? "");
       const subjectMeta = subjectMap.get(resolvedSubjectId);
+      const qStatus = String(rec.status ?? "");
+      const setPublished = setMeta?.is_published ?? false;
+      const setActive = setMeta?.is_active ?? false;
+      const topicPublished = topicMeta?.is_published ?? false;
+      const subjectPublished = subjectMeta?.is_published ?? false;
 
       return {
         ...rec,
         id: q.id,
         question_type: String(rec.question_type ?? ""),
-        status: String(rec.status ?? ""),
+        status: qStatus,
         difficulty: String(rec.difficulty ?? ""),
         prompt_markdown: String(rec.prompt_markdown ?? ""),
         subject_id: resolvedSubjectId || null,
         topic_id: resolvedTopicId || null,
         question_set_title: setMeta?.title ?? null,
+        question_set_is_published: setPublished,
+        question_set_is_active: setActive,
         topic_title: topicMeta?.title ?? null,
+        topic_is_published: topicPublished,
         subject_title: subjectMeta?.title ?? null,
+        subject_is_published: subjectPublished,
+        student_visible:
+          qStatus === "published" &&
+          setPublished &&
+          setActive &&
+          topicPublished &&
+          subjectPublished,
       };
     });
 

@@ -60,7 +60,7 @@ export const questionSetInputSchema = z.object({
   title: z.string().trim().min(2).max(140),
   description: z.string().trim().max(1000).default(""),
   isActive: z.boolean().default(true),
-  isPublished: z.boolean().default(false),
+  isPublished: z.boolean().default(true),
 });
 
 export const mcqOptionInputSchema = z.object({

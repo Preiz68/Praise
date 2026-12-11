@@ -57,7 +57,7 @@ import { formatDuration, formatPercent } from "@/lib/utils/format";
 import {
   DEFAULT_ASSESSMENT_SECURITY_CONFIG,
   type AssessmentSecurityConfig,
-} from "@/modules/assessment-security/config";
+} from "@/modules/assessment-security/types";
 import type { AnswerVerificationResult, SanitizedQuestionDTO } from "@/types/domain";
 
 interface InitialSession {
