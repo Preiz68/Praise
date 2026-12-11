@@ -22,6 +22,7 @@
   },
   "dependencies": {
     "@hookform/resolvers": "^7.0.12",
+    "@mediapipe/tasks-vision": "^1.3.0",
     "@tanstack/react-query": "^5.108.4",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",

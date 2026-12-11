@@ -14,7 +14,15 @@ import {
   ASSESSMENT_SECURITY_DOC_ID,
   normalizeAssessmentSecurityConfig,
 } from "@/modules/assessment-security/config";
-import { recordIntegrityEvent } from "@/modules/assessment-security/integrity-log";
+import {
+  recordIntegrityEvent,
+  type IntegrityEventRecord,
+} from "@/modules/assessment-security/integrity-log";
+import {
+  evaluateIntegrityEvidence,
+  evaluateReviewTrigger,
+} from "@/modules/assessment-security/evidence-engine";
+import { stageIntegrityReviewInTransaction } from "@/modules/assessment-security/review-service";
 import {
   assertValidLifecycleTransition,
   resolveLifecycleStateFromAttemptDoc,
@@ -830,6 +838,10 @@ export async function submitAssessmentAnswer(params: {
       subjectTopicsSnap,
       subjectUnlocksSnap,
       subjectTopicProgressSnap,
+      integrityEventsSnap,
+      securitySnap,
+      profileSnap,
+      subjectSnap,
     ] = await Promise.all([
       tx.get(topicRef),
       tx.get(
@@ -857,10 +869,34 @@ export async function submitAssessmentAnswer(params: {
           .where("student_id", "==", params.studentId)
           .where("subject_id", "==", subjectId)
       ),
+      tx.get(
+        db
+          .collection("assessment_integrity_events")
+          .where("attempt_id", "==", params.attemptId)
+      ),
+      tx.get(db.collection("platform_settings").doc(ASSESSMENT_SECURITY_DOC_ID)),
+      tx.get(db.collection("profiles").doc(params.studentId)),
+      tx.get(db.collection("subjects").doc(subjectId)),
     ]);
 
     const threshold = Number(topicSnap.data()?.mastery_threshold ?? 90);
-    const qualified = finalScore >= threshold;
+    const securityCfg = normalizeAssessmentSecurityConfig(
+      securitySnap.exists
+        ? (securitySnap.data()?.value as Record<string, unknown> | undefined)
+        : undefined
+    );
+    const evaluation = evaluateIntegrityEvidence(
+      integrityEventsSnap.docs.map((d) => d.data() as IntegrityEventRecord),
+      securityCfg
+    );
+    const trigger = evaluateReviewTrigger({
+      evaluation,
+      scorePercentage: finalScore,
+      masteryThreshold: threshold,
+      config: securityCfg,
+    });
+    const holdProgression = trigger.shouldCreateReview && trigger.shouldHoldProgression;
+    const qualified = !holdProgression && finalScore >= threshold;
 
     const currentTopicOrder = Number(topicSnap.data()?.display_order ?? 1);
     const sortedSubjectTopics = subjectTopicsSnap.docs
@@ -921,9 +957,30 @@ export async function submitAssessmentAnswer(params: {
       incorrect_count: incorrectCount,
       score_percentage: finalScore,
       is_qualified: qualified,
+      progression_held: holdProgression,
+      integrity_review_status: trigger.shouldCreateReview ? "PENDING_INTEGRITY_REVIEW" : null,
+      integrity_concern_level: evaluation.concernLevel,
       completed_at: now,
       last_heartbeat_at: now,
     });
+
+    if (trigger.shouldCreateReview) {
+      stageIntegrityReviewInTransaction({
+        tx,
+        attemptId: params.attemptId,
+        studentId: params.studentId,
+        studentName: String(profileSnap.data()?.full_name ?? params.studentId),
+        subjectId,
+        subjectTitle: String(subjectSnap.data()?.title ?? subjectId),
+        topicId,
+        topicTitle: String(topicSnap.data()?.title ?? topicId),
+        scorePercentage: finalScore,
+        masteryThreshold: threshold,
+        evaluation,
+        trigger,
+        now,
+      });
+    }
 
     const lockRef = db
       .collection("student_topic_locks")
@@ -1071,6 +1128,7 @@ export async function submitAssessmentAnswer(params: {
       activeDurationSeconds: Number(attempt.active_duration_seconds ?? 0),
       changeCount: nextChangeCount,
       remainingChanges: Math.max(0, MAX_ANSWER_CHANGES - nextChangeCount),
+      pendingIntegrityReview: holdProgression,
     };
   });
 }
@@ -1317,6 +1375,7 @@ export async function expireAssessmentAttempt(
         completed: true,
         unlockedNextTopicId: null,
         activeDurationSeconds: Number(attempt.active_duration_seconds ?? 0),
+        pendingIntegrityReview: Boolean(attempt.progression_held),
       };
     }
 
@@ -1343,6 +1402,10 @@ export async function expireAssessmentAttempt(
       subjectTopicsSnap,
       subjectUnlocksSnap,
       subjectTopicProgressSnap,
+      integrityEventsSnap,
+      securitySnap,
+      profileSnap,
+      subjectSnap,
     ] = await Promise.all([
       tx.get(db.collection("topics").doc(topicId)),
       tx.get(
@@ -1370,10 +1433,34 @@ export async function expireAssessmentAttempt(
           .where("student_id", "==", studentId)
           .where("subject_id", "==", subjectId)
       ),
+      tx.get(
+        db
+          .collection("assessment_integrity_events")
+          .where("attempt_id", "==", attemptId)
+      ),
+      tx.get(db.collection("platform_settings").doc(ASSESSMENT_SECURITY_DOC_ID)),
+      tx.get(db.collection("profiles").doc(studentId)),
+      tx.get(db.collection("subjects").doc(subjectId)),
     ]);
 
     const threshold = Number(topicSnap.data()?.mastery_threshold ?? 90);
-    const qualified = finalScore >= threshold;
+    const securityCfg = normalizeAssessmentSecurityConfig(
+      securitySnap.exists
+        ? (securitySnap.data()?.value as Record<string, unknown> | undefined)
+        : undefined
+    );
+    const evaluation = evaluateIntegrityEvidence(
+      integrityEventsSnap.docs.map((d) => d.data() as IntegrityEventRecord),
+      securityCfg
+    );
+    const trigger = evaluateReviewTrigger({
+      evaluation,
+      scorePercentage: finalScore,
+      masteryThreshold: threshold,
+      config: securityCfg,
+    });
+    const holdProgression = trigger.shouldCreateReview && trigger.shouldHoldProgression;
+    const qualified = !holdProgression && finalScore >= threshold;
     const currentTopicOrder = Number(topicSnap.data()?.display_order ?? 1);
     const sortedSubjectTopics = subjectTopicsSnap.docs
       .map((d) => ({ id: d.id, display_order: Number(d.data().display_order ?? 1) }))
@@ -1414,10 +1501,31 @@ export async function expireAssessmentAttempt(
       incorrect_count: incorrectCount,
       score_percentage: finalScore,
       is_qualified: qualified,
+      progression_held: holdProgression,
+      integrity_review_status: trigger.shouldCreateReview ? "PENDING_INTEGRITY_REVIEW" : null,
+      integrity_concern_level: evaluation.concernLevel,
       expired_by_deadline: !allowEarlyFinish,
       completed_at: now,
       last_heartbeat_at: now,
     });
+
+    if (trigger.shouldCreateReview) {
+      stageIntegrityReviewInTransaction({
+        tx,
+        attemptId,
+        studentId,
+        studentName: String(profileSnap.data()?.full_name ?? studentId),
+        subjectId,
+        subjectTitle: String(subjectSnap.data()?.title ?? subjectId),
+        topicId,
+        topicTitle: String(topicSnap.data()?.title ?? topicId),
+        scorePercentage: finalScore,
+        masteryThreshold: threshold,
+        evaluation,
+        trigger,
+        now,
+      });
+    }
 
     tx.set(
       db.collection("student_topic_locks").doc(`${studentId}__${topicId}`),
@@ -1550,6 +1658,7 @@ export async function expireAssessmentAttempt(
       completed: true,
       unlockedNextTopicId,
       activeDurationSeconds: Number(attempt.active_duration_seconds ?? 0),
+      pendingIntegrityReview: holdProgression,
     };
   });
 }

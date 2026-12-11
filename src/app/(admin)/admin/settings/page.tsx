@@ -320,6 +320,36 @@ export default function AdminSettingsPage() {
                         label: "Apply strict security to Practice Mode",
                         desc: "Off by default so Practice Mode remains low-stakes.",
                       },
+                      {
+                        key: "cameraMonitoringEnabled",
+                        label: "Camera pattern monitoring (MediaPipe)",
+                        desc: "Locally detects face absence, multiple faces, and sustained head/gaze deviations.",
+                      },
+                      {
+                        key: "audioMonitoringEnabled",
+                        label: "Audio activity monitoring (Web Audio API)",
+                        desc: "Locally detects sustained speech activity without storing raw audio.",
+                      },
+                      {
+                        key: "requireCameraPermission",
+                        label: "Require camera permission before starting",
+                        desc: "Blocks assessment start unless camera access is granted.",
+                      },
+                      {
+                        key: "requireMicrophonePermission",
+                        label: "Require microphone permission before starting",
+                        desc: "Blocks assessment start unless microphone access is granted.",
+                      },
+                      {
+                        key: "holdProgressionPendingReview",
+                        label: "Hold topic progression pending integrity review",
+                        desc: "Prevents flagged attempts near 90% mastery from unlocking the next topic until reviewed.",
+                      },
+                      {
+                        key: "highConcernAlwaysReview",
+                        label: "Flag all HIGH/VERY HIGH concern attempts regardless of score",
+                        desc: "When off, only attempts near the 90% mastery band or severe policy events trigger review.",
+                      },
                     ] as const
                   ).map((item) => (
                     <div
@@ -358,6 +388,61 @@ export default function AdminSettingsPage() {
                         setSecurityOverride({
                           ...assessmentSecurity,
                           heartbeatTimeoutSeconds: Number(e.target.value),
+                        })
+                      }
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="sec-review-margin" className="text-xs">
+                      Mastery Review Margin (±% around 90%)
+                    </Label>
+                    <Input
+                      id="sec-review-margin"
+                      type="number"
+                      min={0}
+                      max={25}
+                      value={assessmentSecurity.masteryReviewMarginPercent}
+                      onChange={(e) =>
+                        setSecurityOverride({
+                          ...assessmentSecurity,
+                          masteryReviewMarginPercent: Number(e.target.value),
+                        })
+                      }
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="sec-head-dur" className="text-xs">
+                      Head Deviation Threshold (ms)
+                    </Label>
+                    <Input
+                      id="sec-head-dur"
+                      type="number"
+                      min={1500}
+                      max={30000}
+                      step={500}
+                      value={assessmentSecurity.headDeviationDurationMs}
+                      onChange={(e) =>
+                        setSecurityOverride({
+                          ...assessmentSecurity,
+                          headDeviationDurationMs: Number(e.target.value),
+                        })
+                      }
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="sec-retention" className="text-xs">
+                      Evidence Retention (days)
+                    </Label>
+                    <Input
+                      id="sec-retention"
+                      type="number"
+                      min={7}
+                      max={365}
+                      value={assessmentSecurity.evidenceRetentionDays}
+                      onChange={(e) =>
+                        setSecurityOverride({
+                          ...assessmentSecurity,
+                          evidenceRetentionDays: Number(e.target.value),
                         })
                       }
                     />

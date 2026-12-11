@@ -185,5 +185,27 @@ service cloud.firestore {
     match /student_topic_locks/{lockId} {
       allow read, write: if false;
     }
+
+    // Integrity Monitoring, Evidence Reviews, Notifications, and Audit Logs (strictly server/admin only)
+    match /assessment_monitoring_sessions/{attemptId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+    match /assessment_integrity_events/{eventId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+    match /assessment_integrity_reviews/{attemptId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+    match /admin_notifications/{notificationId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+    match /integrity_review_audit_logs/{logId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
   }
 }

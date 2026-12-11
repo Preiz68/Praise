@@ -80,6 +80,7 @@ export interface AnswerVerificationResult {
   activeDurationSeconds: number;
   changeCount?: number;
   remainingChanges?: number;
+  pendingIntegrityReview?: boolean;
 }
 
 export interface StudentTopicSummary {

@@ -21,6 +21,8 @@ import {
   ShieldAlert,
   Maximize2,
   WifiOff,
+  Camera,
+  Mic,
 } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -51,6 +53,7 @@ import {
   type PendingExitIntent,
 } from "@/hooks/useAssessmentSecurity";
 import { useQuestionAnswerState } from "@/hooks/useQuestionAnswerState";
+import { useProctoringMonitor } from "@/hooks/useProctoringMonitor";
 import { apiFetch } from "@/lib/http/client";
 import { cn } from "@/lib/utils/cn";
 import { formatDuration, formatPercent } from "@/lib/utils/format";
@@ -154,6 +157,11 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
   const [inactivityEnded, setInactivityEnded] = useState(false);
   const [exitDialogOpen, setExitDialogOpen] = useState(false);
   const [exitingQuiz, setExitingQuiz] = useState(false);
+  const [proctoringStream, setProctoringStream] = useState<MediaStream | null>(null);
+  const [cameraPermStatus, setCameraPermStatus] = useState<"idle" | "granted" | "denied" | "unavailable">("idle");
+  const [micPermStatus, setMicPermStatus] = useState<"idle" | "granted" | "denied" | "unavailable">("idle");
+  const [testingDevices, setTestingDevices] = useState(false);
+  const [alternativeArrangement, setAlternativeArrangement] = useState(false);
   const clockOffsetRef = useRef<number>(0);
   const expireTriggeredRef = useRef<boolean>(false);
   const questionStartRef = useRef<number>(0);
@@ -254,6 +262,29 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
           }),
         });
         applyLoadedSession(data);
+        void apiFetch(`/api/assessments/${data.attemptId}/monitoring-session`, {
+          method: "POST",
+          body: JSON.stringify({
+            assessmentId: topicId,
+            ...(data.sessionId ? { sessionId: data.sessionId } : {}),
+            consentAcknowledged: securityAcknowledged,
+            cameraStatus: !cfg.cameraMonitoringEnabled
+              ? "disabled"
+              : cameraPermStatus === "granted"
+                ? "granted"
+                : cameraPermStatus === "denied"
+                  ? "denied"
+                  : "unavailable",
+            microphoneStatus: !cfg.audioMonitoringEnabled
+              ? "disabled"
+              : micPermStatus === "granted"
+                ? "granted"
+                : micPermStatus === "denied"
+                  ? "denied"
+                  : "unavailable",
+            alternativeArrangementRequested: alternativeArrangement,
+          }),
+        }).catch(() => {});
       } catch (err) {
         setLoadError(err instanceof Error ? err.message : "Unable to start assessment.");
       } finally {
@@ -634,6 +665,57 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
     },
   });
 
+  const { cameraLimitation, audioLimitation } = useProctoringMonitor({
+    enabled: isActiveQuiz && !alternativeArrangement,
+    attemptId: session?.attemptId ?? null,
+    assessmentId: topicId,
+    sessionId: session?.sessionId ?? null,
+    stream: proctoringStream,
+    securityConfig: activeSecurityConfig,
+  });
+
+  useEffect(() => {
+    if (!isActiveQuiz && proctoringStream && session) {
+      // Stop camera/mic tracks immediately once assessment finishes or terminates
+      proctoringStream.getTracks().forEach((t) => t.stop());
+    }
+  }, [isActiveQuiz, proctoringStream, session]);
+
+  useEffect(() => {
+    return () => {
+      proctoringStream?.getTracks().forEach((t) => t.stop());
+    };
+  }, [proctoringStream]);
+
+  const testMediaDevices = useCallback(async () => {
+    const cfg = topicInfo?.securityConfig ?? DEFAULT_ASSESSMENT_SECURITY_CONFIG;
+    if (!navigator.mediaDevices?.getUserMedia) {
+      if (cfg.cameraMonitoringEnabled) setCameraPermStatus("unavailable");
+      if (cfg.audioMonitoringEnabled) setMicPermStatus("unavailable");
+      return;
+    }
+    setTestingDevices(true);
+    try {
+      proctoringStream?.getTracks().forEach((t) => t.stop());
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: cfg.cameraMonitoringEnabled ? { facingMode: "user", width: { ideal: 320 }, height: { ideal: 240 } } : false,
+        audio: cfg.audioMonitoringEnabled,
+      });
+      setProctoringStream(stream);
+      if (cfg.cameraMonitoringEnabled) {
+        setCameraPermStatus(stream.getVideoTracks().length > 0 ? "granted" : "unavailable");
+      }
+      if (cfg.audioMonitoringEnabled) {
+        setMicPermStatus(stream.getAudioTracks().length > 0 ? "granted" : "unavailable");
+      }
+    } catch {
+      if (cfg.cameraMonitoringEnabled) setCameraPermStatus("denied");
+      if (cfg.audioMonitoringEnabled) setMicPermStatus("denied");
+    } finally {
+      setTestingDevices(false);
+    }
+  }, [topicInfo?.securityConfig, proctoringStream]);
+
   const handleExitQuiz = useCallback(async () => {
     if (!session || exitingQuiz) return;
     setExitingQuiz(true);
@@ -824,7 +906,63 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
                   )}
                   <li>Unanswered questions receive no marks.</li>
                   <li>Terminated assessments cannot be resumed or qualified for mastery.</li>
+                  {(cfg.cameraMonitoringEnabled || cfg.audioMonitoringEnabled) && (
+                    <li>
+                      Camera and/or microphone monitoring is active during this assessment to detect
+                      repeated suspicious patterns. Processing runs locally in your browser; no
+                      continuous video/audio recordings or biometric identity profiles are stored.
+                    </li>
+                  )}
                 </ul>
+
+                {(cfg.cameraMonitoringEnabled || cfg.audioMonitoringEnabled) && (
+                  <div className="rounded-lg border border-amber-300/70 bg-card/80 p-3 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-semibold text-foreground">Device Readiness Check</span>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={testingDevices}
+                        onClick={testMediaDevices}
+                      >
+                        {testingDevices ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Camera className="h-3.5 w-3.5" />
+                        )}
+                        Test Camera &amp; Mic
+                      </Button>
+                    </div>
+                    <div className="flex flex-wrap gap-2 text-[11px]">
+                      {cfg.cameraMonitoringEnabled && (
+                        <Badge variant={cameraPermStatus === "granted" ? "success" : "secondary"}>
+                          <Camera className="h-3 w-3 mr-1" /> Camera: {cameraPermStatus}
+                        </Badge>
+                      )}
+                      {cfg.audioMonitoringEnabled && (
+                        <Badge variant={micPermStatus === "granted" ? "success" : "secondary"}>
+                          <Mic className="h-3 w-3 mr-1" /> Mic: {micPermStatus}
+                        </Badge>
+                      )}
+                    </div>
+                    {!cfg.requireCameraPermission && !cfg.requireMicrophonePermission && (
+                      <label className="flex items-start gap-2 pt-1 cursor-pointer select-none text-[11px] text-muted-foreground">
+                        <input
+                          type="checkbox"
+                          checked={alternativeArrangement}
+                          onChange={(e) => setAlternativeArrangement(e.target.checked)}
+                          className="mt-0.5 h-3.5 w-3.5 rounded border-border"
+                        />
+                        <span>
+                          I cannot use camera/microphone on this device and request standard
+                          alternative monitoring.
+                        </span>
+                      </label>
+                    )}
+                  </div>
+                )}
+
                 <label className="flex items-start gap-2 pt-1 cursor-pointer select-none">
                   <input
                     type="checkbox"
@@ -853,7 +991,9 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
                 disabled={
                   startingQuiz ||
                   topicInfo.availableQuestionsCount === 0 ||
-                  !securityAcknowledged
+                  !securityAcknowledged ||
+                  (cfg.requireCameraPermission && cameraPermStatus !== "granted") ||
+                  (cfg.requireMicrophonePermission && micPermStatus !== "granted")
                 }
               >
                 {startingQuiz && <Loader2 className="h-4 w-4 animate-spin" />}
@@ -1022,7 +1162,18 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
               </div>
             </div>
 
-            {qualified ? (
+            {lastFeedback?.pendingIntegrityReview ? (
+              <Alert variant="warning" className="flex items-start gap-3">
+                <Clock className="mt-0.5 h-5 w-5 shrink-0 text-amber-700" />
+                <div>
+                  <p className="font-semibold">Awaiting Verification</p>
+                  <p className="mt-0.5 text-xs leading-relaxed">
+                    Your assessment has been completed and is awaiting verification. Progression to
+                    any next topic will be updated once verification is complete.
+                  </p>
+                </div>
+              </Alert>
+            ) : qualified ? (
               <Alert variant="success" className="flex items-start gap-3">
                 <Award className="mt-0.5 h-5 w-5 shrink-0 text-emerald-700" />
                 <div>
@@ -1141,6 +1292,16 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
           <div className="rounded-lg border border-border bg-secondary px-3 py-1.5 text-xs sm:text-sm font-semibold tabular-nums text-foreground">
             {session.answeredCount} / {session.totalQuestions} saved
           </div>
+          {proctoringStream && !alternativeArrangement && (
+            <Badge
+              variant={cameraLimitation || audioLimitation ? "warning" : "secondary"}
+              className="hidden md:inline-flex text-[11px]"
+              title={cameraLimitation || audioLimitation || "Local monitoring active"}
+            >
+              <Camera className="h-3 w-3 mr-1" />
+              {cameraLimitation || audioLimitation ? "Monitoring Limited" : "Monitored"}
+            </Badge>
+          )}
           <Button
             type="button"
             variant="outline"

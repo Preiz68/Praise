@@ -25,6 +25,7 @@ import {
   Trophy,
   MoreHorizontal,
   Upload,
+  ShieldAlert,
 } from "lucide-react";
 import { cn } from "@/lib/utils/cn";
 import { getFirebaseClientAuth } from "@/lib/firebase/client";
@@ -48,7 +49,8 @@ export interface NavItem {
     | "settings"
     | "arena"
     | "competitive"
-    | "upload";
+    | "upload"
+    | "integrity";
 }
 
 const ICONS = {
@@ -65,6 +67,7 @@ const ICONS = {
   arena: Swords,
   competitive: Trophy,
   upload: Upload,
+  integrity: ShieldAlert,
 } as const;
 
 export const STUDENT_NAV_ITEMS: NavItem[] = [
@@ -80,6 +83,7 @@ export const STUDENT_NAV_ITEMS: NavItem[] = [
 
 export const ADMIN_NAV_ITEMS: NavItem[] = [
   { href: "/admin", label: "Overview", shortLabel: "Home", icon: "dashboard" },
+  { href: "/admin/integrity-reviews", label: "Integrity Reviews", shortLabel: "Reviews", icon: "integrity" },
   { href: "/admin/curriculum", label: "Question Bank", shortLabel: "Bank", icon: "questions" },
   { href: "/admin/curriculum/bulk-import", label: "Bulk Import", shortLabel: "Import", icon: "upload" },
   { href: "/admin/curriculum/subjects", label: "Subjects & Topics", shortLabel: "Subjects", icon: "subjects" },

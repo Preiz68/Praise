@@ -7,7 +7,7 @@ export const POST = createProtectedRoute<typeof integrityEventSchema, { attemptI
   {
     auth: "user",
     routeName: "POST /api/assessments/[attemptId]/events",
-    rateLimit: { keyPrefix: "assess-events", maxRequests: 60, windowMs: 60_000 },
+    rateLimit: { keyPrefix: "assess-events", maxRequests: 120, windowMs: 60_000 },
     bodySchema: integrityEventSchema,
   },
   async ({ auth, body, params }) => {
@@ -27,6 +27,16 @@ export const POST = createProtectedRoute<typeof integrityEventSchema, { attemptI
       attemptId: params.attemptId,
       sessionId: body.sessionId ?? (attemptSnap.data()?.active_session_id as string | null) ?? null,
       eventType: body.eventType,
+      source: body.source,
+      startTimestamp: body.startTimestamp,
+      endTimestamp: body.endTimestamp,
+      durationMs: body.durationMs,
+      frequency: body.frequency,
+      confidence: body.confidence,
+      reliability: body.reliability,
+      isRepeated: body.isRepeated,
+      conditions: body.conditions ?? null,
+      dedupeKey: body.dedupeKey ?? null,
       metadata: body.metadata ?? {},
     });
 
