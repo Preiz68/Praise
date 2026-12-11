@@ -708,9 +708,19 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
       if (cfg.audioMonitoringEnabled) {
         setMicPermStatus(stream.getAudioTracks().length > 0 ? "granted" : "unavailable");
       }
-    } catch {
-      if (cfg.cameraMonitoringEnabled) setCameraPermStatus("denied");
-      if (cfg.audioMonitoringEnabled) setMicPermStatus("denied");
+    } catch (err) {
+      const name = err instanceof DOMException ? err.name : "";
+      if (name === "NotFoundError" || name === "DevicesNotFoundError") {
+        if (cfg.cameraMonitoringEnabled) setCameraPermStatus("unavailable");
+        if (cfg.audioMonitoringEnabled) setMicPermStatus("unavailable");
+        setLoadError("No camera or microphone hardware was detected on this device.");
+      } else {
+        if (cfg.cameraMonitoringEnabled) setCameraPermStatus("denied");
+        if (cfg.audioMonitoringEnabled) setMicPermStatus("denied");
+        setLoadError(
+          "Camera/microphone permission was blocked or dismissed. Allow access in your browser site settings and retry."
+        );
+      }
     } finally {
       setTestingDevices(false);
     }
@@ -1242,7 +1252,7 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
   return (
     <div className="mx-auto max-w-3xl space-y-5">
       {/* Sticky Top Status Bar (no live score/correctness shown until completion) */}
-      <div className="sticky top-2 z-20 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border/90 bg-card/95 px-5 py-3.5 shadow-[var(--shadow-surface)] backdrop-blur-md">
+      <div className="sticky top-14 z-30 lg:top-2 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border/90 bg-card px-5 py-3.5 shadow-[var(--shadow-surface)]">
         <div className="min-w-0">
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
             <button
@@ -1355,7 +1365,7 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
       {/* Question Card */}
       {currentQuestion && (
         <AnimatedQuestionTransition questionKey={currentQuestion.id}>
-          <Card className="relative overflow-hidden shadow-[var(--shadow-elevated)]">
+          <Card className="relative isolate z-0 overflow-hidden shadow-[var(--shadow-elevated)]">
             <AssessmentWatermark
               studentName={session.studentDisplayName ?? "Student"}
               assessmentId={topicId}
