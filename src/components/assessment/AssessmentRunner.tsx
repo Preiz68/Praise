@@ -58,7 +58,11 @@ import {
   DEFAULT_ASSESSMENT_SECURITY_CONFIG,
   type AssessmentSecurityConfig,
 } from "@/modules/assessment-security/types";
-import type { AnswerVerificationResult, SanitizedQuestionDTO } from "@/types/domain";
+import type {
+  AnswerVerificationResult,
+  SanitizedQuestionDTO,
+  SubmittedAnswerPayload,
+} from "@/types/domain";
 
 interface InitialSession {
   attemptId: string;
@@ -86,8 +90,16 @@ interface InitialSession {
     subjectTitle: string;
   } | null;
   questions: SanitizedQuestionDTO[];
-  responses: { questionId: string; isCorrect: boolean; answeredAt: string }[];
+  responses: {
+    questionId: string;
+    isCorrect: boolean;
+    answeredAt: string;
+    changeCount?: number;
+    submittedAnswer?: SubmittedAnswerPayload | null;
+  }[];
 }
+
+const MAX_ANSWER_CHANGES = 2;
 
 interface TopicEntryInfo {
   id: string;
@@ -134,6 +146,9 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [remainingSeconds, setRemainingSeconds] = useState<number | null>(null);
   const [answeredQuestionIds, setAnsweredQuestionIds] = useState<Set<string>>(() => new Set());
+  const [answerMetaByQuestionId, setAnswerMetaByQuestionId] = useState<
+    Record<string, { changeCount: number; submittedAnswer: SubmittedAnswerPayload | null }>
+  >({});
   const [skippedQuestionIds, setSkippedQuestionIds] = useState<Set<string>>(() => new Set());
   const [finishingEarly, setFinishingEarly] = useState(false);
   const [inactivityEnded, setInactivityEnded] = useState(false);
@@ -164,12 +179,38 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
       }
 
       const answeredSet = new Set((data.responses ?? []).map((r) => r.questionId));
+      const metaMap: Record<
+        string,
+        { changeCount: number; submittedAnswer: SubmittedAnswerPayload | null }
+      > = {};
+      for (const r of data.responses ?? []) {
+        metaMap[r.questionId] = {
+          changeCount: Number(r.changeCount ?? 0),
+          submittedAnswer: r.submittedAnswer ?? null,
+        };
+      }
       setAnsweredQuestionIds(answeredSet);
+      setAnswerMetaByQuestionId(metaMap);
       setSkippedQuestionIds(new Set());
 
       const firstUnanswered = (data.questions ?? []).findIndex((q) => !answeredSet.has(q.id));
-      setCurrentIndex(firstUnanswered >= 0 ? firstUnanswered : 0);
+      const targetIdx = firstUnanswered >= 0 ? firstUnanswered : 0;
+      setCurrentIndex(targetIdx);
       resetAnswerInputs();
+      const targetQ = (data.questions ?? [])[targetIdx];
+      const existingAns = targetQ ? metaMap[targetQ.id]?.submittedAnswer : null;
+      if (existingAns) {
+        if (existingAns.questionType === "mcq" && existingAns.selectedOptionId) {
+          setSelectedOptionId(existingAns.selectedOptionId);
+        } else if (existingAns.questionType === "short_answer" && existingAns.textAnswer) {
+          setTextAnswer(existingAns.textAnswer);
+        } else if (existingAns.questionType === "essay" && existingAns.essayText) {
+          setTextAnswer(existingAns.essayText);
+        } else if (existingAns.questionType === "numerical" && existingAns.numericValue) {
+          setNumericValue(existingAns.numericValue);
+          if (existingAns.unit) setUnitValue(existingAns.unit);
+        }
+      }
       setSubmitError(null);
       setLastFeedback(null);
       setInactivityEnded(false);
@@ -346,13 +387,34 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
     idempotencyKeyRef.current = crypto.randomUUID();
   }, [resetAnswerInputs]);
 
+  const hydrateInputsFromAnswer = useCallback(
+    (ans: SubmittedAnswerPayload | null | undefined) => {
+      if (!ans) return;
+      if (ans.questionType === "mcq" && ans.selectedOptionId) {
+        setSelectedOptionId(ans.selectedOptionId);
+      } else if (ans.questionType === "short_answer" && ans.textAnswer) {
+        setTextAnswer(ans.textAnswer);
+      } else if (ans.questionType === "essay" && ans.essayText) {
+        setTextAnswer(ans.essayText);
+      } else if (ans.questionType === "numerical" && ans.numericValue) {
+        setNumericValue(ans.numericValue);
+        if (ans.unit) setUnitValue(ans.unit);
+      }
+    },
+    [setNumericValue, setSelectedOptionId, setTextAnswer, setUnitValue]
+  );
+
   const goToQuestion = useCallback(
     (nextIndex: number) => {
       if (!session || nextIndex < 0 || nextIndex >= session.questions.length) return;
       setCurrentIndex(nextIndex);
       resetInputs();
+      const targetQ = session.questions[nextIndex];
+      if (targetQ) {
+        hydrateInputsFromAnswer(answerMetaByQuestionId[targetQ.id]?.submittedAnswer);
+      }
     },
-    [session, resetInputs]
+    [session, resetInputs, hydrateInputsFromAnswer, answerMetaByQuestionId]
   );
 
   const findNextUnansweredIndex = useCallback(
@@ -370,7 +432,14 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
   );
 
   const handleVerifySubmit = useCallback(async () => {
-    if (!session || !currentQuestion || submitting || answeredQuestionIds.has(currentQuestion.id)) {
+    if (!session || !currentQuestion || submitting) {
+      return;
+    }
+
+    const wasAlreadyAnswered = answeredQuestionIds.has(currentQuestion.id);
+    const existingMeta = answerMetaByQuestionId[currentQuestion.id];
+    const currentChangeCount = existingMeta?.changeCount ?? 0;
+    if (wasAlreadyAnswered && currentChangeCount >= MAX_ANSWER_CHANGES) {
       return;
     }
 
@@ -378,6 +447,10 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
     if (!payload) {
       setSubmitError("Please provide an answer before submitting, or click Skip.");
       return;
+    }
+
+    if (wasAlreadyAnswered) {
+      idempotencyKeyRef.current = crypto.randomUUID();
     }
 
     setSubmitting(true);
@@ -399,9 +472,19 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
         }
       );
 
+      const nextChangeCount =
+        result.changeCount ?? (wasAlreadyAnswered && !result.alreadyRecorded ? currentChangeCount + 1 : currentChangeCount);
+
       const nextAnswered = new Set(answeredQuestionIds);
       nextAnswered.add(currentQuestion.id);
       setAnsweredQuestionIds(nextAnswered);
+      setAnswerMetaByQuestionId((prev) => ({
+        ...prev,
+        [currentQuestion.id]: {
+          changeCount: nextChangeCount,
+          submittedAnswer: payload,
+        },
+      }));
       setSkippedQuestionIds((prev) => {
         const next = new Set(prev);
         next.delete(currentQuestion.id);
@@ -423,13 +506,16 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
 
       if (result.completed) {
         setLastFeedback(result);
-      } else {
+      } else if (!wasAlreadyAnswered) {
         const nextIdx = findNextUnansweredIndex(currentIndex, nextAnswered);
         if (nextIdx >= 0) {
           goToQuestion(nextIdx);
         } else {
           resetInputs();
+          hydrateInputsFromAnswer(payload);
         }
+      } else {
+        idempotencyKeyRef.current = crypto.randomUUID();
       }
     } catch (err) {
       setSubmitError(
@@ -445,11 +531,13 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
     currentQuestion,
     submitting,
     answeredQuestionIds,
+    answerMetaByQuestionId,
     getPayloadForQuestion,
     findNextUnansweredIndex,
     currentIndex,
     goToQuestion,
     resetInputs,
+    hydrateInputsFromAnswer,
   ]);
 
   const handleSkipQuestion = useCallback(() => {
@@ -608,7 +696,8 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
       if (
         !isTyping &&
         currentQuestion &&
-        !answeredQuestionIds.has(currentQuestion.id) &&
+        (!answeredQuestionIds.has(currentQuestion.id) ||
+          (answerMetaByQuestionId[currentQuestion.id]?.changeCount ?? 0) < MAX_ANSWER_CHANGES) &&
         !submitting &&
         currentQuestion.question_type === "mcq"
       ) {
@@ -636,6 +725,7 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
     submitting,
     selectedOptionId,
     answeredQuestionIds,
+    answerMetaByQuestionId,
     setSelectedOptionId,
     handleVerifySubmit,
   ]);
@@ -988,6 +1078,15 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
   }
 
   const isCurrentAnswered = currentQuestion ? answeredQuestionIds.has(currentQuestion.id) : false;
+  const currentAnswerMeta = currentQuestion ? answerMetaByQuestionId[currentQuestion.id] : undefined;
+  const currentChangeCount = currentAnswerMeta?.changeCount ?? 0;
+  const remainingChanges = Math.max(0, MAX_ANSWER_CHANGES - currentChangeCount);
+  const isCurrentLocked = isCurrentAnswered && remainingChanges <= 0;
+  const currentPayload = currentQuestion ? getPayloadForQuestion(currentQuestion) : null;
+  const hasAnswerChanged =
+    isCurrentAnswered &&
+    currentPayload !== null &&
+    JSON.stringify(currentPayload) !== JSON.stringify(currentAnswerMeta?.submittedAnswer ?? null);
 
   return (
     <div className="mx-auto max-w-3xl space-y-5">
@@ -1112,7 +1211,7 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
 
               <QuestionRenderer
                 question={currentQuestion}
-                disabled={submitting || isCurrentAnswered || isOffline}
+                disabled={submitting || isCurrentLocked || isOffline}
                 protectedMode={true}
                 selectedOptionId={selectedOptionId}
                 onSelectOption={setSelectedOptionId}
@@ -1128,17 +1227,26 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
               {submitError && <Alert variant="destructive">{submitError}</Alert>}
 
               {isCurrentAnswered && (
-                <div className="flex items-center gap-2 rounded-xl border border-primary/25 bg-accent/45 px-3.5 py-2.5 text-xs font-medium text-foreground">
-                  <Check className="h-4 w-4 text-primary" />
-                  <span>
-                    Answer saved. Results will be revealed after you finish the assessment.
-                  </span>
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/25 bg-accent/45 px-3.5 py-2.5 text-xs font-medium text-foreground">
+                  <div className="flex items-center gap-2">
+                    <Check className="h-4 w-4 text-primary" />
+                    <span>
+                      {isCurrentLocked
+                        ? "Answer locked — maximum of 2 changes used."
+                        : `Answer saved (${remainingChanges} ${remainingChanges === 1 ? "change" : "changes"} remaining).`}
+                    </span>
+                  </div>
+                  {!isCurrentLocked && (
+                    <span className="text-[11px] text-muted-foreground">
+                      Select a new answer and click Update Answer
+                    </span>
+                  )}
                 </div>
               )}
 
               <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/70 pt-4">
                 <p className="hidden sm:flex items-center gap-1.5 text-xs text-muted-foreground">
-                  {currentQuestion.question_type === "mcq" && !isCurrentAnswered ? (
+                  {currentQuestion.question_type === "mcq" && !isCurrentLocked ? (
                     <>
                       <span>Press</span>
                       <kbd className="rounded border border-border bg-secondary px-1.5 py-0.5 font-mono text-[10px]">
@@ -1148,7 +1256,7 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
                       <kbd className="inline-flex items-center gap-0.5 rounded border border-border bg-secondary px-1.5 py-0.5 font-mono text-[10px]">
                         Enter <CornerDownLeft className="h-2.5 w-2.5" />
                       </kbd>
-                      <span>to save</span>
+                      <span>to {isCurrentAnswered ? "update" : "save"}</span>
                     </>
                   ) : (
                     <span>Use the numbered boxes below to jump between questions</span>
@@ -1175,20 +1283,32 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
                       {submitting ? "Saving..." : "Save & Next"}
                     </Button>
                   ) : (
-                    <Button
-                      size="lg"
-                      variant="outline"
-                      onClick={() => {
-                        const nextIdx = findNextUnansweredIndex(currentIndex, answeredQuestionIds);
-                        if (nextIdx >= 0) goToQuestion(nextIdx);
-                        else if (currentIndex + 1 < session.questions.length) {
-                          goToQuestion(currentIndex + 1);
-                        }
-                      }}
-                    >
-                      Next Question
-                      <ArrowRight className="h-4 w-4" />
-                    </Button>
+                    <>
+                      {!isCurrentLocked && (
+                        <Button
+                          size="lg"
+                          onClick={handleVerifySubmit}
+                          disabled={submitting || !hasAnswerChanged}
+                        >
+                          {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
+                          {submitting ? "Updating..." : "Update Answer"}
+                        </Button>
+                      )}
+                      <Button
+                        size="lg"
+                        variant="outline"
+                        onClick={() => {
+                          const nextIdx = findNextUnansweredIndex(currentIndex, answeredQuestionIds);
+                          if (nextIdx >= 0) goToQuestion(nextIdx);
+                          else if (currentIndex + 1 < session.questions.length) {
+                            goToQuestion(currentIndex + 1);
+                          }
+                        }}
+                      >
+                        Next Question
+                        <ArrowRight className="h-4 w-4" />
+                      </Button>
+                    </>
                   )}
 
                   {session.answeredCount > 0 && session.answeredCount < session.totalQuestions && (

@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
+import { WelcomeInstallBanner } from "@/components/pwa/WelcomeInstallBanner";
 
 export const dynamic = "force-dynamic";
 
@@ -52,6 +53,9 @@ export default async function HomePage() {
         aria-hidden="true"
         className="pointer-events-none fixed inset-x-0 top-0 -z-10 h-[520px] bg-[radial-gradient(ellipse_75%_55%_at_50%_-12%,rgba(12,110,92,0.12),transparent),radial-gradient(ellipse_45%_40%_at_85%_10%,rgba(217,95,43,0.08),transparent)]"
       />
+
+      {/* Install App Top Banner (shown only if not installed yet) */}
+      <WelcomeInstallBanner />
 
       {/* Sticky Responsive Header */}
       <header className="sticky top-0 z-40 border-b border-border/80 bg-background/85 backdrop-blur-md">

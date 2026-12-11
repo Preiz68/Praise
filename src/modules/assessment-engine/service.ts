@@ -554,6 +554,8 @@ export async function startOrResumeTopicAssessment(
       questionId: d.data().question_id as string,
       isCorrect: Boolean(d.data().is_correct),
       answeredAt: String(d.data().answered_at ?? ""),
+      changeCount: Number(d.data().change_count ?? 0),
+      submittedAnswer: (d.data().submitted_answer as SubmittedAnswerPayload | undefined) ?? null,
     }))
     .sort((a, b) => a.answeredAt.localeCompare(b.answeredAt));
 
@@ -589,6 +591,33 @@ export async function startOrResumeTopicAssessment(
     questions: questionsWithSnapshotTiming,
     responses,
   };
+}
+
+export const MAX_ANSWER_CHANGES = 2;
+
+function areSubmittedAnswersEqual(
+  existing: unknown,
+  incoming: SubmittedAnswerPayload
+): boolean {
+  if (!existing || typeof existing !== "object") return false;
+  const prev = existing as Partial<SubmittedAnswerPayload>;
+  if (prev.questionType !== incoming.questionType) return false;
+  if (incoming.questionType === "mcq") {
+    return (prev.selectedOptionId ?? "") === (incoming.selectedOptionId ?? "");
+  }
+  if (incoming.questionType === "short_answer") {
+    return (prev.textAnswer ?? "") === (incoming.textAnswer ?? "");
+  }
+  if (incoming.questionType === "numerical") {
+    return (
+      (prev.numericValue ?? "") === (incoming.numericValue ?? "") &&
+      (prev.unit ?? "") === (incoming.unit ?? "")
+    );
+  }
+  if (incoming.questionType === "essay") {
+    return (prev.essayText ?? "") === (incoming.essayText ?? "");
+  }
+  return false;
 }
 
 export async function submitAssessmentAnswer(params: {
@@ -634,24 +663,36 @@ export async function submitAssessmentAnswer(params: {
     }
 
     const attempt = attemptSnap.data()!;
+    const isUpdatingExisting = existingRespSnap.exists;
+    const currentChangeCount = isUpdatingExisting
+      ? Number(existingRespSnap.data()!.change_count ?? 0)
+      : 0;
 
-    // Idempotent duplicate protection
-    if (existingRespSnap.exists) {
+    // Idempotent duplicate protection (same idempotencyKey or unchanged answer)
+    if (isUpdatingExisting) {
       const existingResp = existingRespSnap.data()!;
-      return {
-        alreadyRecorded: true,
-        isCorrect: Boolean(existingResp.is_correct),
-        attemptStatus: attempt.status,
-        answeredCount: Number(attempt.answered_count ?? 0),
-        totalQuestions: Number(attempt.total_questions ?? 0),
-        correctCount: Number(attempt.correct_count ?? 0),
-        incorrectCount: Number(attempt.incorrect_count ?? 0),
-        scorePercentage: Number(attempt.score_percentage ?? 0),
-        isQualified: Boolean(attempt.is_qualified),
-        completed: attempt.status === "completed",
-        unlockedNextTopicId: null,
-        activeDurationSeconds: Number(attempt.active_duration_seconds ?? 0),
-      };
+      const sameIdempotencyKey =
+        Boolean(params.idempotencyKey) && existingResp.idempotency_key === params.idempotencyKey;
+      const sameAnswer = areSubmittedAnswersEqual(existingResp.submitted_answer, params.answer);
+
+      if (sameIdempotencyKey || sameAnswer) {
+        return {
+          alreadyRecorded: true,
+          isCorrect: Boolean(existingResp.is_correct),
+          attemptStatus: attempt.status,
+          answeredCount: Number(attempt.answered_count ?? 0),
+          totalQuestions: Number(attempt.total_questions ?? 0),
+          correctCount: Number(attempt.correct_count ?? 0),
+          incorrectCount: Number(attempt.incorrect_count ?? 0),
+          scorePercentage: Number(attempt.score_percentage ?? 0),
+          isQualified: Boolean(attempt.is_qualified),
+          completed: attempt.status === "completed",
+          unlockedNextTopicId: null,
+          activeDurationSeconds: Number(attempt.active_duration_seconds ?? 0),
+          changeCount: currentChangeCount,
+          remainingChanges: Math.max(0, MAX_ANSWER_CHANGES - currentChangeCount),
+        };
+      }
     }
 
     const currentState = resolveLifecycleStateFromAttemptDoc(attempt);
@@ -659,6 +700,13 @@ export async function submitAssessmentAnswer(params: {
       throw Errors.conflict(
         `This assessment is already ${currentState.toLowerCase()} and cannot accept answers.`,
         "ATTEMPT_NOT_IN_PROGRESS"
+      );
+    }
+
+    if (isUpdatingExisting && currentChangeCount >= MAX_ANSWER_CHANGES) {
+      throw Errors.conflict(
+        `You have reached the maximum of ${MAX_ANSWER_CHANGES} answer changes for this question.`,
+        "MAX_ANSWER_CHANGES_REACHED"
       );
     }
 
@@ -704,12 +752,16 @@ export async function submitAssessmentAnswer(params: {
     }
 
     const totalQuestions = Number(attempt.total_questions);
+    const nextChangeCount = isUpdatingExisting ? currentChangeCount + 1 : 0;
     let prevCorrect = 0;
     for (const r of existingAttemptResponsesSnap.docs) {
+      if (isUpdatingExisting && r.data().question_id === params.questionId) continue;
       if (r.data().is_correct) prevCorrect++;
     }
 
-    const answeredCount = existingAttemptResponsesSnap.size + 1;
+    const answeredCount = isUpdatingExisting
+      ? existingAttemptResponsesSnap.size
+      : existingAttemptResponsesSnap.size + 1;
     const correctCount = prevCorrect + (isCorrect ? 1 : 0);
     const incorrectCount = answeredCount - correctCount;
     const runningScore = calculatePercentage(correctCount, answeredCount);
@@ -728,6 +780,7 @@ export async function submitAssessmentAnswer(params: {
         normalized_input: validationDetail.normalizedStudentInput,
         grading_method: validationDetail.gradingMethod,
         is_correct: isCorrect,
+        change_count: nextChangeCount,
         allocated_seconds: allocatedSecondsForQuestion,
         time_spent_seconds: Math.max(0, params.timeSpentSeconds),
         idempotency_key: params.idempotencyKey ?? null,
@@ -755,6 +808,8 @@ export async function submitAssessmentAnswer(params: {
         completed: false,
         unlockedNextTopicId: null,
         activeDurationSeconds: Number(attempt.active_duration_seconds ?? 0),
+        changeCount: nextChangeCount,
+        remainingChanges: Math.max(0, MAX_ANSWER_CHANGES - nextChangeCount),
       };
     }
 
@@ -851,6 +906,7 @@ export async function submitAssessmentAnswer(params: {
       normalized_input: validationDetail.normalizedStudentInput,
       grading_method: validationDetail.gradingMethod,
       is_correct: isCorrect,
+      change_count: nextChangeCount,
       allocated_seconds: allocatedSecondsForQuestion,
       time_spent_seconds: Math.max(0, params.timeSpentSeconds),
       idempotency_key: params.idempotencyKey ?? null,
@@ -1013,6 +1069,8 @@ export async function submitAssessmentAnswer(params: {
       completed: true,
       unlockedNextTopicId,
       activeDurationSeconds: Number(attempt.active_duration_seconds ?? 0),
+      changeCount: nextChangeCount,
+      remainingChanges: Math.max(0, MAX_ANSWER_CHANGES - nextChangeCount),
     };
   });
 }

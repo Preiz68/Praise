@@ -281,4 +281,86 @@ describe("Production Assessment Engine — Concurrency, Security & Mastery Invar
     expect(checkStudent[0]!.topics[0]!.latestQualified).toBe(true);
     expect(checkStudent[0]!.topics[1]!.permanentlyUnlocked).toBe(true);
   });
+
+  it("allows changing an answer at most twice per question and rejects the third change", async () => {
+    await seedCurriculumWithQuestions(3);
+    await seedStudent("stu-revise");
+
+    const session = await startOrResumeTopicAssessment("stu-revise", "topic-1");
+    const q1 = session.questions[0]!;
+
+    // Initial submission (wrong answer "99"): 0 changes used, 2 remaining
+    const initial = await submitAssessmentAnswer({
+      studentId: "stu-revise",
+      attemptId: session.attemptId,
+      questionId: q1.id,
+      answer: { questionType: "numerical", numericValue: "99" },
+      timeSpentSeconds: 5,
+      idempotencyKey: "revise-0",
+    });
+    expect(initial.alreadyRecorded).toBe(false);
+    expect(initial.isCorrect).toBe(false);
+    expect(initial.changeCount).toBe(0);
+    expect(initial.remainingChanges).toBe(2);
+    expect(initial.answeredCount).toBe(1);
+
+    // Identical answer with new key does NOT consume a change
+    const unchanged = await submitAssessmentAnswer({
+      studentId: "stu-revise",
+      attemptId: session.attemptId,
+      questionId: q1.id,
+      answer: { questionType: "numerical", numericValue: "99" },
+      timeSpentSeconds: 2,
+      idempotencyKey: "revise-unchanged",
+    });
+    expect(unchanged.alreadyRecorded).toBe(true);
+    expect(unchanged.changeCount).toBe(0);
+    expect(unchanged.remainingChanges).toBe(2);
+
+    // 1st change -> correct ("2"): 1 change used, 1 remaining
+    const change1 = await submitAssessmentAnswer({
+      studentId: "stu-revise",
+      attemptId: session.attemptId,
+      questionId: q1.id,
+      answer: { questionType: "numerical", numericValue: "2" },
+      timeSpentSeconds: 4,
+      idempotencyKey: "revise-1",
+    });
+    expect(change1.alreadyRecorded).toBe(false);
+    expect(change1.isCorrect).toBe(true);
+    expect(change1.correctCount).toBe(1);
+    expect(change1.answeredCount).toBe(1);
+    expect(change1.changeCount).toBe(1);
+    expect(change1.remainingChanges).toBe(1);
+
+    // 2nd change -> wrong ("77"): 2 changes used, 0 remaining
+    const change2 = await submitAssessmentAnswer({
+      studentId: "stu-revise",
+      attemptId: session.attemptId,
+      questionId: q1.id,
+      answer: { questionType: "numerical", numericValue: "77" },
+      timeSpentSeconds: 3,
+      idempotencyKey: "revise-2",
+    });
+    expect(change2.alreadyRecorded).toBe(false);
+    expect(change2.isCorrect).toBe(false);
+    expect(change2.correctCount).toBe(0);
+    expect(change2.answeredCount).toBe(1);
+    expect(change2.changeCount).toBe(2);
+    expect(change2.remainingChanges).toBe(0);
+
+    // 3rd change -> rejected with MAX_ANSWER_CHANGES_REACHED
+    await expect(
+      submitAssessmentAnswer({
+        studentId: "stu-revise",
+        attemptId: session.attemptId,
+        questionId: q1.id,
+        answer: { questionType: "numerical", numericValue: "2" },
+        timeSpentSeconds: 2,
+        idempotencyKey: "revise-3",
+      })
+    ).rejects.toSatisfy(
+      (err: unknown) => isDomainError(err) && err.code === "MAX_ANSWER_CHANGES_REACHED"
+    );
+  });
 });

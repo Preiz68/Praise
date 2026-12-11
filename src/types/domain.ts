@@ -78,6 +78,8 @@ export interface AnswerVerificationResult {
   completed: boolean;
   unlockedNextTopicId: string | null;
   activeDurationSeconds: number;
+  changeCount?: number;
+  remainingChanges?: number;
 }
 
 export interface StudentTopicSummary {
