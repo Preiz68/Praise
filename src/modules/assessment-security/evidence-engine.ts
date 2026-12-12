@@ -6,7 +6,13 @@ import type {
 } from "./integrity-log";
 import type { AssessmentSecurityConfig } from "./types";
 
-export type ConcernLevel = "NORMAL" | "LOW" | "MODERATE" | "HIGH" | "VERY_HIGH";
+export type ConcernLevel =
+  | "NORMAL"
+  | "LOW"
+  | "MODERATE"
+  | "HIGH"
+  | "VERY_HIGH"
+  | "INSUFFICIENT_EVIDENCE";
 
 export type IntegrityReviewStatus =
   | "PENDING_INTEGRITY_REVIEW"
@@ -156,6 +162,7 @@ export function evaluateIntegrityEvidence(
 
   const monitoringLimitations: string[] = [];
   let unavailablePeriodsCount = 0;
+  let unavailableHardwareCount = 0;
 
   // Deduplicate events per (event_type, source) within cooldownMs
   const lastAcceptedMsByKey = new Map<string, number>();
@@ -168,6 +175,9 @@ export function evaluateIntegrityEvidence(
       ev.reliability === "unavailable"
     ) {
       unavailablePeriodsCount++;
+      if (ev.event_type === "MONITORING_UNAVAILABLE") {
+        unavailableHardwareCount++;
+      }
       monitoringLimitations.push(
         ev.conditions ||
           `${ev.source} monitoring was ${ev.reliability === "unavailable" ? "unavailable" : "degraded"} at ${ev.timestamp}`
@@ -191,7 +201,7 @@ export function evaluateIntegrityEvidence(
 
   if (dedupedReliable.length === 0) {
     return {
-      concernLevel: "NORMAL",
+      concernLevel: unavailableHardwareCount >= 2 ? "INSUFFICIENT_EVIDENCE" : "NORMAL",
       suspicionScore: 0,
       independentSources: [],
       corroboratedMultiSource: false,
@@ -325,6 +335,8 @@ export function evaluateIntegrityEvidence(
     concernLevel = "MODERATE";
   } else if (suspicionScore >= CONCERN_THRESHOLDS.LOW) {
     concernLevel = "LOW";
+  } else if (unavailableHardwareCount >= 2 && dedupedReliable.length === 0) {
+    concernLevel = "INSUFFICIENT_EVIDENCE";
   }
 
   const uniqueLimitations = Array.from(new Set(monitoringLimitations));

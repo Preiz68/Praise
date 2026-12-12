@@ -21,6 +21,7 @@ import {
   useUpdateAdminSettingsMutation,
 } from "@/hooks/queries/usePlatformQueries";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { RankingConfigCard } from "@/components/admin/RankingConfigCard";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
@@ -522,6 +523,8 @@ export default function AdminSettingsPage() {
           )}
         </CardContent>
       </Card>
+
+      <RankingConfigCard />
     </div>
   );
 }

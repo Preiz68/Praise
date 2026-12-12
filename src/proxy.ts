@@ -74,6 +74,7 @@ export async function proxy(request: NextRequest) {
   const isProtectedRoute =
     pathname.startsWith("/dashboard") ||
     pathname.startsWith("/subjects") ||
+    pathname.startsWith("/quizzes") ||
     pathname.startsWith("/topics") ||
     pathname.startsWith("/history") ||
     pathname.startsWith("/practice") ||

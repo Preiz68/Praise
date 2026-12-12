@@ -632,6 +632,14 @@ function areSubmittedAnswersEqual(
   if (incoming.questionType === "mcq") {
     return (prev.selectedOptionId ?? "") === (incoming.selectedOptionId ?? "");
   }
+  if (incoming.questionType === "multiple_select") {
+    const prevSet = Array.from(new Set(prev.selectedOptionIds ?? [])).sort();
+    const nextSet = Array.from(new Set(incoming.selectedOptionIds ?? [])).sort();
+    return (
+      prevSet.length === nextSet.length &&
+      prevSet.every((id, idx) => id === nextSet[idx])
+    );
+  }
   if (incoming.questionType === "short_answer") {
     return (prev.textAnswer ?? "") === (incoming.textAnswer ?? "");
   }
@@ -658,15 +666,30 @@ export async function submitAssessmentAnswer(params: {
 }): Promise<AnswerVerificationResult> {
   const db = getAdminDb();
 
-  // Verify answer server-side against accepted_answers before entering transaction
+  // Verify answer server-side against accepted_answers (or quiz_question_snapshots) before entering transaction
   const ansSnap = await db
     .collection("accepted_answers")
     .where("question_id", "==", params.questionId)
     .get();
 
-  const acceptedRows: AcceptedAnswerRecord[] = ansSnap.docs.map((d) =>
+  let acceptedRows: AcceptedAnswerRecord[] = ansSnap.docs.map((d) =>
     mapAcceptedAnswerDoc(d.id, d.data())
   );
+
+  if (acceptedRows.length === 0) {
+    const snapDoc = await db.collection("quiz_question_snapshots").doc(params.questionId).get();
+    if (snapDoc.exists) {
+      const snapAnswers = snapDoc.data()?.accepted_answers;
+      if (Array.isArray(snapAnswers)) {
+        acceptedRows = snapAnswers.map((a, idx) =>
+          mapAcceptedAnswerDoc(
+            typeof a.id === "string" ? a.id : `${params.questionId}-ans-${idx}`,
+            a as Record<string, unknown>
+          )
+        );
+      }
+    }
+  }
 
   const validationDetail = validateSubmittedAnswerWithDetails(params.answer, acceptedRows);
   const isCorrect = validationDetail.isCorrect;
@@ -793,7 +816,8 @@ export async function submitAssessmentAnswer(params: {
     const incorrectCount = answeredCount - correctCount;
     const runningScore = calculatePercentage(correctCount, answeredCount);
     const finalScore = calculatePercentage(correctCount, totalQuestions);
-    const completedNow = answeredCount >= totalQuestions;
+    const completedNow =
+      attempt.attempt_kind !== "quiz_batch" && answeredCount >= totalQuestions;
     const now = new Date().toISOString();
 
     if (!completedNow) {

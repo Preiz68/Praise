@@ -20,6 +20,8 @@ interface QuestionRendererProps {
   protectedMode?: boolean;
   selectedOptionId: string;
   onSelectOption: (id: string) => void;
+  selectedOptionIds?: string[];
+  onToggleOption?: (id: string) => void;
   textAnswer: string;
   onChangeTextAnswer: (val: string) => void;
   numericValue: string;
@@ -33,6 +35,7 @@ export function buildAnswerPayload(
   question: SanitizedQuestionDTO,
   state: {
     selectedOptionId: string;
+    selectedOptionIds?: string[];
     textAnswer: string;
     numericValue: string;
     unitValue: string;
@@ -41,6 +44,11 @@ export function buildAnswerPayload(
   if (question.question_type === "mcq") {
     if (!state.selectedOptionId) return null;
     return { questionType: "mcq", selectedOptionId: state.selectedOptionId };
+  }
+  if (question.question_type === "multiple_select") {
+    const ids = state.selectedOptionIds ?? [];
+    if (ids.length === 0) return null;
+    return { questionType: "multiple_select", selectedOptionIds: ids };
   }
   if (question.question_type === "short_answer") {
     if (!state.textAnswer.trim()) return null;
@@ -116,6 +124,8 @@ export function QuestionRenderer({
   protectedMode = false,
   selectedOptionId,
   onSelectOption,
+  selectedOptionIds = [],
+  onToggleOption,
   textAnswer,
   onChangeTextAnswer,
   numericValue,
@@ -226,6 +236,67 @@ export function QuestionRenderer({
                   aria-hidden="true"
                   className={cn(
                     "mt-1 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border transition-all",
+                    active
+                      ? "border-primary bg-primary text-primary-foreground"
+                      : "border-slate-300 bg-transparent"
+                  )}
+                >
+                  {active && <Check className="h-3 w-3 stroke-[3]" />}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {question.question_type === "multiple_select" && (
+        <div
+          className={cn("space-y-2.5", protectedMode && "select-none")}
+          role="group"
+          aria-label="Multiple select answer options"
+          onContextMenu={handleProtectedEvent}
+          onCopy={handleProtectedEvent}
+          onCut={handleProtectedEvent}
+          onDragStart={handleProtectedEvent}
+        >
+          <p className="text-xs font-medium text-muted-foreground">
+            Select all options that apply.
+          </p>
+          {question.options.map((opt) => {
+            const active = selectedOptionIds.includes(opt.id);
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                role="checkbox"
+                aria-checked={active}
+                disabled={disabled}
+                onClick={() => onToggleOption?.(opt.id)}
+                className={cn(
+                  "group flex w-full items-start gap-3.5 rounded-xl border p-4 text-left transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 cursor-pointer",
+                  active
+                    ? "border-primary bg-accent/85 shadow-[0_0_0_1px_var(--color-primary)]"
+                    : "border-border bg-card hover:border-slate-300 hover:bg-secondary/50",
+                  disabled && "cursor-not-allowed opacity-75"
+                )}
+              >
+                <span
+                  className={cn(
+                    "flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border text-xs font-semibold transition-colors",
+                    active
+                      ? "border-primary bg-primary text-primary-foreground"
+                      : "border-border bg-secondary text-foreground group-hover:border-slate-300"
+                  )}
+                >
+                  {opt.option_label}
+                </span>
+                <span className="min-w-0 flex-1 pt-0.5 text-sm sm:text-base leading-relaxed text-foreground">
+                  <MathText text={opt.option_text} />
+                </span>
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    "mt-1 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition-all",
                     active
                       ? "border-primary bg-primary text-primary-foreground"
                       : "border-slate-300 bg-transparent"

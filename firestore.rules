@@ -207,5 +207,34 @@ service cloud.firestore {
       allow read: if isAdmin();
       allow write: if false;
     }
+
+    // Centralized Quiz Batches (strictly server-mutated; snapshots blocked from clients)
+    match /quiz_batches/{batchId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+    match /quiz_batch_versions/{versionId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+    match /quiz_question_snapshots/{snapshotId} {
+      allow read, write: if false;
+    }
+    match /quiz_eligible_students/{docId} {
+      allow read: if isAdmin() || isActiveOwner(resource.data.student_id);
+      allow write: if false;
+    }
+    match /student_notifications/{notificationId} {
+      allow read: if isAdmin() || isActiveOwner(resource.data.student_id);
+      allow write: if false;
+    }
+    match /ranking_configurations/{configId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+    match /ranking_contributions/{contribId} {
+      allow read: if isAdmin() || isActiveOwner(resource.data.student_id);
+      allow write: if false;
+    }
   }
 }

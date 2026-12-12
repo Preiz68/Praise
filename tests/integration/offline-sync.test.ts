@@ -57,12 +57,23 @@ async function seedOfflineTestData() {
     updated_at: now,
   });
 
-  // Default formal set (offline_policy unset -> must default to disabled)
-  await db.collection("question_sets").doc("qset-default-disabled").set({
+  // Default curriculum set (offline_policy unset -> defaults to practice_only)
+  await db.collection("question_sets").doc("qset-default-practice").set({
     topic_id: "top-alg",
-    title: "Formal Exam Set (Default)",
+    title: "Curriculum Set (Default Offline Practice)",
     is_active: false,
     is_published: true,
+    created_at: now,
+    updated_at: now,
+  });
+
+  // Admin-organized quiz with offline explicitly disabled
+  await db.collection("question_sets").doc("qset-admin-quiz-disabled").set({
+    topic_id: "top-alg",
+    title: "Admin Organized Quiz (Offline Disabled)",
+    is_active: false,
+    is_published: true,
+    offline_policy: "disabled",
     created_at: now,
     updated_at: now,
   });
@@ -148,10 +159,11 @@ describe("Offline Sync & Formal Assessment Policy", () => {
     await seedOfflineTestData();
   });
 
-  it("excludes default formal sets from sync manifest and includes practice + enabled sets", async () => {
+  it("includes default curriculum sets for offline practice and excludes admin-disabled quizzes", async () => {
     const manifest = await getStudentSyncManifest("stu-1");
     const ids = manifest.questionSets.map((s) => s.id);
-    expect(ids).not.toContain("qset-default-disabled");
+    expect(ids).toContain("qset-default-practice");
+    expect(ids).not.toContain("qset-admin-quiz-disabled");
     expect(ids).toContain("pset-1");
     expect(ids).toContain("qset-offline-exam");
   });
@@ -174,7 +186,7 @@ describe("Offline Sync & Formal Assessment Policy", () => {
     await expect(
       getSyncSetChunk({
         kind: "curriculum",
-        setId: "qset-default-disabled",
+        setId: "qset-admin-quiz-disabled",
         cursor: 0,
         limit: 50,
       })

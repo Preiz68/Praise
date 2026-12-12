@@ -1,6 +1,7 @@
 import React from "react";
 import Link from "next/link";
 import { Flame, Shield, Trophy } from "lucide-react";
+import { DashboardInstallButton } from "@/components/pwa/DashboardInstallButton";
 import { getInitials, getTimeGreeting } from "./dashboard-helpers";
 
 interface DashboardHeaderProps {
@@ -43,6 +44,8 @@ export function DashboardHeader({
 
       {/* Compact Status Indicators */}
       <div className="flex flex-wrap items-center gap-2">
+        <DashboardInstallButton />
+
         <div
           className="inline-flex items-center gap-1 rounded-full border border-amber-200/90 bg-amber-50/80 px-2.5 py-1 text-xs font-semibold text-amber-800 tabular-nums"
           title={`${streakDays} day learning streak`}

@@ -61,8 +61,8 @@ function resolveOfflinePolicy(
     }
     return raw;
   }
-  // Safe default: practice sets allow practice_only; formal question sets default to disabled
-  return kind === "practice" ? "practice_only" : "disabled";
+  // Default: all published question sets are available for offline practice unless an admin explicitly disables them (e.g. for an organized quiz)
+  return "practice_only";
 }
 
 export async function getStudentSyncManifest(studentId: string): Promise<SyncManifestResponse> {

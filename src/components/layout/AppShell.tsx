@@ -78,6 +78,7 @@ const ICONS = {
 
 export const STUDENT_NAV_ITEMS: NavItem[] = [
   { href: "/dashboard", label: "Dashboard", shortLabel: "Home", icon: "dashboard" },
+  { href: "/quizzes", label: "Quizzes & Challenges", shortLabel: "Quizzes", icon: "questions" },
   { href: "/subjects", label: "Subjects", shortLabel: "Subjects", icon: "subjects" },
   { href: "/arena", label: "Academic Arena", shortLabel: "Arena", icon: "arena" },
   { href: "/practice", label: "Practice", shortLabel: "Practice", icon: "practice" },
@@ -89,6 +90,7 @@ export const STUDENT_NAV_ITEMS: NavItem[] = [
 
 export const ADMIN_NAV_ITEMS: NavItem[] = [
   { href: "/admin", label: "Overview", shortLabel: "Home", icon: "dashboard" },
+  { href: "/admin/quiz-batches", label: "Quiz Batches", shortLabel: "Batches", icon: "curriculum" },
   { href: "/admin/integrity-reviews", label: "Integrity Reviews", shortLabel: "Reviews", icon: "integrity" },
   { href: "/admin/curriculum", label: "Question Bank", shortLabel: "Bank", icon: "questions" },
   { href: "/admin/curriculum/bulk-import", label: "Bulk Import", shortLabel: "Import", icon: "upload" },

@@ -99,8 +99,8 @@ export function AdminSyncManagementCard() {
             Offline &amp; Question-Sync Management
           </CardTitle>
           <CardDescription>
-            Control per-set offline availability, publish new sync versions, or withdraw sets.
-            Formal exams default to online-only.
+            All question sets are available for offline practice by default. Disable offline
+            access for admin-organized quizzes or enable offline formal assessments where needed.
           </CardDescription>
         </div>
         <Button variant="outline" size="sm" onClick={() => void loadSets()} disabled={loading}>

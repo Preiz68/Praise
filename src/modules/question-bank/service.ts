@@ -153,6 +153,15 @@ function validateQuestionInput(input: QuestionInput) {
     if (correctCount !== 1) {
       throw Errors.validation("MCQ questions require exactly 1 correct option.");
     }
+  } else if (input.questionType === "multiple_select") {
+    const opts = input.options ?? [];
+    if (opts.length < 2) {
+      throw Errors.validation("Multiple-select questions require at least 2 options.");
+    }
+    const correctCount = opts.filter((o) => o.isCorrect).length;
+    if (correctCount < 1) {
+      throw Errors.validation("Multiple-select questions require at least 1 correct option.");
+    }
   } else if (input.questionType === "short_answer" && !input.shortAnswers) {
     throw Errors.validation("Short-answer questions require an expected answer.");
   } else if (input.questionType === "numerical" && !input.numericalAnswer) {
@@ -206,7 +215,7 @@ function stageStructuredQuestionInBatch(
   };
   batch.set(qRef, questionDoc);
 
-  if (input.questionType === "mcq" && input.options) {
+  if ((input.questionType === "mcq" || input.questionType === "multiple_select") && input.options) {
     for (let i = 0; i < input.options.length; i++) {
       const opt = input.options[i]!;
       const optRef = db.collection("question_options").doc();

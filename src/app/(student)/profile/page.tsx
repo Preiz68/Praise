@@ -11,6 +11,7 @@ import { apiFetch } from "@/lib/http/client";
 import { useProfileQuery, useUpdateProfileMutation } from "@/hooks/queries/usePlatformQueries";
 import { AcademicStatusCard } from "@/components/arena/AcademicStatusCard";
 import { AchievementBadgeCard } from "@/components/arena/AchievementBadgeCard";
+import { SubjectCombinationCard } from "@/components/student/SubjectCombinationCard";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -91,7 +92,8 @@ export default function ProfilePage() {
 
       <div className="grid gap-6 lg:grid-cols-12">
         {/* Account Settings */}
-        <Card className="lg:col-span-5">
+        <div className="space-y-6 lg:col-span-5">
+        <Card>
           <CardHeader>
             <div className="flex items-center justify-between">
               <CardTitle className="text-base">Account Information</CardTitle>
@@ -150,6 +152,8 @@ export default function ProfilePage() {
             )}
           </CardContent>
         </Card>
+        <SubjectCombinationCard />
+        </div>
 
         {/* Academic Status & Milestones */}
         <div className="space-y-6 lg:col-span-7">

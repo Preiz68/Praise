@@ -67,9 +67,11 @@ export const GET = createProtectedRoute(
             isWithdrawn: Boolean(d.is_withdrawn),
             version: Number(d.version ?? 1),
             offlinePolicy:
-              d.offline_policy === "practice_only" || d.offline_policy === "offline_assessment"
+              d.offline_policy === "disabled" ||
+              d.offline_policy === "practice_only" ||
+              d.offline_policy === "offline_assessment"
                 ? d.offline_policy
-                : "disabled",
+                : "practice_only",
             syncedStudentsCount: ack?.count ?? 0,
             latestSyncedAt: ack?.latestSyncedAt ?? null,
             updatedAt: String(d.updated_at ?? d.created_at ?? ""),

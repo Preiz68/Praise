@@ -1,5 +1,9 @@
 import { getAdminDb } from "@/lib/firebase/admin";
 import { Errors } from "@/lib/http/errors";
+import {
+  recordRankingContribution,
+  revokeRankingContribution,
+} from "@/modules/ranking/service";
 import type {
   ConcernLevel,
   EvidenceEvaluationResult,
@@ -154,7 +158,7 @@ export async function resolveIntegrityReview(params: {
 }) {
   const db = getAdminDb();
 
-  return db.runTransaction(async (tx) => {
+  const result = await db.runTransaction(async (tx) => {
     const reviewRef = db.collection("assessment_integrity_reviews").doc(params.reviewId);
     const reviewSnap = await tx.get(reviewRef);
     if (!reviewSnap.exists) {
@@ -176,6 +180,10 @@ export async function resolveIntegrityReview(params: {
       );
     }
 
+    if (params.decision === "INVALIDATED" && !params.notes?.trim()) {
+      throw Errors.validation("A reason is required when invalidating an attempt.");
+    }
+
     const attemptRef = db.collection("assessment_attempts").doc(review.attempt_id);
     const attemptSnap = await tx.get(attemptRef);
     if (!attemptSnap.exists) {
@@ -186,8 +194,22 @@ export async function resolveIntegrityReview(params: {
     const studentId = String(attempt.student_id);
     const subjectId = String(attempt.subject_id);
     const topicId = String(attempt.topic_id);
+    const isQuizBatch =
+      attempt.attempt_kind === "quiz_batch" && typeof attempt.quiz_batch_id === "string";
+    const quizBatchId = isQuizBatch ? String(attempt.quiz_batch_id) : null;
     const finalScore = Number(attempt.score_percentage ?? review.score_percentage ?? 0);
     const now = new Date().toISOString();
+
+    const batchSnap = quizBatchId
+      ? await tx.get(db.collection("quiz_batches").doc(quizBatchId))
+      : null;
+    const batchData = batchSnap?.exists ? batchSnap.data() : null;
+    const retakeAllowedOnInvalidation =
+      isQuizBatch &&
+      Boolean(
+        (batchData?.integrity_policy as { allowRetakeAfterInvalidation?: boolean } | undefined)
+          ?.allowRetakeAfterInvalidation ?? true
+      );
 
     const notifRef = db
       .collection("admin_notifications")
@@ -196,7 +218,17 @@ export async function resolveIntegrityReview(params: {
 
     let unlockedNextTopicId: string | null = null;
 
-    if (params.decision === "APPROVED") {
+    if (params.decision === "APPROVED" && isQuizBatch) {
+      const qualified = finalScore >= Number(review.mastery_threshold ?? 90);
+      tx.update(attemptRef, {
+        is_qualified: qualified,
+        integrity_status: "APPROVED",
+        integrity_review_status: "APPROVED",
+        progression_held: false,
+        reviewed_at: now,
+        reviewed_by: params.adminId,
+      });
+    } else if (params.decision === "APPROVED") {
       const [
         topicSnap,
         priorCompletedSnap,
@@ -272,6 +304,7 @@ export async function resolveIntegrityReview(params: {
 
       tx.update(attemptRef, {
         is_qualified: qualified,
+        integrity_status: "APPROVED",
         integrity_review_status: "APPROVED",
         progression_held: false,
         reviewed_at: now,
@@ -364,6 +397,7 @@ export async function resolveIntegrityReview(params: {
     } else if (params.decision === "INVALIDATED") {
       tx.update(attemptRef, {
         is_qualified: false,
+        integrity_status: "INVALIDATED",
         integrity_review_status: "INVALIDATED",
         lifecycle_state: "INVALIDATED",
         progression_held: false,
@@ -371,15 +405,57 @@ export async function resolveIntegrityReview(params: {
         reviewed_at: now,
         reviewed_by: params.adminId,
       });
+      if (isQuizBatch && quizBatchId && retakeAllowedOnInvalidation) {
+        tx.set(
+          db.collection("quiz_eligible_students").doc(`${quizBatchId}__${studentId}`),
+          {
+            retake_granted: true,
+            updated_at: now,
+          },
+          { merge: true }
+        );
+      }
     } else {
       tx.update(attemptRef, {
         is_qualified: false,
+        integrity_status: "INCONCLUSIVE",
         integrity_review_status: "INCONCLUSIVE",
         progression_held: true,
         reviewed_at: now,
         reviewed_by: params.adminId,
       });
     }
+
+    const studentNotifRef = db
+      .collection("student_notifications")
+      .doc(`review_${review.attempt_id}`);
+    const studentNotifTitle =
+      params.decision === "APPROVED"
+        ? "Result Approved"
+        : params.decision === "INVALIDATED"
+          ? "Assessment Result Not Approved"
+          : "Integrity Review Inconclusive";
+    const studentNotifBody =
+      params.decision === "APPROVED"
+        ? "Your assessment has been reviewed and approved. Your result is now official."
+        : params.decision === "INVALIDATED"
+          ? `Your assessment result was not approved following an integrity review.${
+              retakeAllowedOnInvalidation ? " Retake Required — you may retake this assessment." : ""
+            } Reason: ${params.notes ?? "Policy violation"}`
+          : "Your assessment integrity review is marked inconclusive and remains pending further investigation.";
+
+    tx.set(studentNotifRef, {
+      id: studentNotifRef.id,
+      student_id: studentId,
+      attempt_id: review.attempt_id,
+      quiz_batch_id: quizBatchId,
+      type: `INTEGRITY_${params.decision}`,
+      title: studentNotifTitle,
+      message: studentNotifBody,
+      retake_required: params.decision === "INVALIDATED" && retakeAllowedOnInvalidation,
+      is_read: false,
+      created_at: now,
+    });
 
     const updatedReview: Partial<IntegrityReviewRecord> = {
       review_status: params.decision,
@@ -416,6 +492,39 @@ export async function resolveIntegrityReview(params: {
       idempotent: false,
       unlockedNextTopicId,
       review: { ...review, ...updatedReview },
+      rankingMeta: {
+        studentId,
+        category: isQuizBatch ? ("quiz_batch" as const) : ("structured_assessment" as const),
+        sourceId: review.attempt_id,
+        groupKey: isQuizBatch ? (quizBatchId ?? topicId) : topicId,
+        subjectId,
+        topicId: isQuizBatch ? null : topicId,
+        score: finalScore,
+        contributesToRanking: isQuizBatch ? Boolean(batchData?.contributes_to_ranking ?? true) : true,
+      },
     };
   });
+
+  if (!result.idempotent && "rankingMeta" in result && result.rankingMeta) {
+    const rm = result.rankingMeta;
+    if (params.decision === "APPROVED" && rm.contributesToRanking) {
+      await recordRankingContribution({
+        studentId: rm.studentId,
+        category: rm.category,
+        sourceId: rm.sourceId,
+        groupKey: rm.groupKey,
+        subjectId: rm.subjectId,
+        topicId: rm.topicId,
+        normalizedPercentage: rm.score,
+      }).catch(() => {});
+    } else if (params.decision === "INVALIDATED") {
+      await revokeRankingContribution({
+        studentId: rm.studentId,
+        category: rm.category,
+        sourceId: rm.sourceId,
+      }).catch(() => {});
+    }
+  }
+
+  return result;
 }

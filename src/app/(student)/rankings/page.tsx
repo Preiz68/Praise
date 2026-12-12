@@ -5,6 +5,7 @@ import { requireActiveUser } from "@/modules/auth/server";
 import { getAdminDb } from "@/lib/firebase/admin";
 import { getCompetitiveProfile } from "@/modules/arena/profile-service";
 import { LeaderboardsPanel } from "@/components/arena/LeaderboardsPanel";
+import { UnifiedLeaderboardPanel } from "@/components/ranking/UnifiedLeaderboardPanel";
 import { RatingSparkline } from "@/components/arena/RatingSparkline";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -175,6 +176,9 @@ export default async function StudentRankingsPage() {
           </CardContent>
         </Card>
       </div>
+
+      {/* Unified Academic Standings (Daily + Structured Assessments + Quiz Batches) */}
+      <UnifiedLeaderboardPanel subjects={subjects} />
 
       {/* Interactive Global, Subject, and Topic Leaderboards */}
       <LeaderboardsPanel subjects={subjects} currentUserId={auth.ctx.userId} />
