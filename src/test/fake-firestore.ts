@@ -67,6 +67,9 @@ export class FakeFirestore {
       async function txGet(target: FakeDocRef): Promise<FakeDocSnap>;
       async function txGet(target: FakeQuery): Promise<FakeQuerySnap>;
       async function txGet(target: FakeDocRef | FakeQuery): Promise<FakeDocSnap | FakeQuerySnap> {
+        if (stagedOps.length > 0) {
+          throw new Error("Firestore transactions require all reads to be executed before all writes.");
+        }
         // Yield microtask to allow genuine interleaving across concurrent async callers
         await Promise.resolve();
         if (target instanceof FakeDocRef) {

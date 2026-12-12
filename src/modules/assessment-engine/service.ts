@@ -150,14 +150,29 @@ export async function startOrResumeTopicAssessment(
     const now = new Date(nowMs).toISOString();
     const heartbeatTimeoutMs = securityConfig.heartbeatTimeoutSeconds * 1000;
 
-    // Global single-session lock check across topics
+    // Global single-session lock check across topics (read all candidate attempts before any writes)
     const globalActiveAttemptId = globalLockSnap.exists
       ? (globalLockSnap.data()?.active_attempt_id as string | null | undefined)
       : null;
-    const globalAttemptSnap =
-      globalActiveAttemptId && globalActiveAttemptId !== (lockSnap.data()?.active_attempt_id ?? null)
-        ? await tx.get(db.collection("assessment_attempts").doc(globalActiveAttemptId))
-        : null;
+    const lockedAttemptId = lockSnap.exists
+      ? (lockSnap.data()?.active_attempt_id as string | null | undefined)
+      : null;
+
+    const [globalAttemptSnap, lockedAttemptSnap] = await Promise.all([
+      globalActiveAttemptId && globalActiveAttemptId !== (lockedAttemptId ?? null)
+        ? tx.get(db.collection("assessment_attempts").doc(globalActiveAttemptId))
+        : Promise.resolve(null),
+      lockedAttemptId
+        ? tx.get(db.collection("assessment_attempts").doc(lockedAttemptId))
+        : Promise.resolve(null),
+    ]);
+
+    let expiredGlobalAttempt: {
+      ref: FirebaseFirestore.DocumentReference;
+      id: string;
+      topicId: string;
+      sessionId: string | null;
+    } | null = null;
 
     if (
       globalAttemptSnap &&
@@ -167,31 +182,12 @@ export async function startOrResumeTopicAssessment(
       const gData = globalAttemptSnap.data()!;
       const gLastHb = gData.last_heartbeat_at ? Date.parse(String(gData.last_heartbeat_at)) : nowMs;
       if (nowMs - gLastHb > heartbeatTimeoutMs) {
-        tx.update(globalAttemptSnap.ref, {
-          status: "abandoned",
-          lifecycle_state: "ABANDONED",
-          termination_reason: "HEARTBEAT_EXPIRED",
-          terminated_at: now,
-        });
-        tx.set(
-          db.collection("student_topic_locks").doc(`${studentId}__${String(gData.topic_id)}`),
-          { active_attempt_id: null, updated_at: now },
-          { merge: true }
-        );
-        tx.set(
-          globalLockRef,
-          { active_attempt_id: null, active_session_id: null, updated_at: now },
-          { merge: true }
-        );
-        await recordIntegrityEvent({
-          studentId,
-          assessmentId: String(gData.topic_id),
-          attemptId: globalAttemptSnap.id,
+        expiredGlobalAttempt = {
+          ref: globalAttemptSnap.ref,
+          id: globalAttemptSnap.id,
+          topicId: String(gData.topic_id),
           sessionId: (gData.active_session_id as string | null) ?? null,
-          eventType: "HEARTBEAT_EXPIRED",
-          metadata: { reason: "stale_global_lock_expired" },
-          tx,
-        });
+        };
       } else if (securityConfig.enforceSingleSessionLock && String(gData.topic_id) !== topicId) {
         await recordIntegrityEvent({
           studentId,
@@ -200,7 +196,6 @@ export async function startOrResumeTopicAssessment(
           sessionId: clientSessionId ?? null,
           eventType: "SESSION_CONFLICT",
           metadata: { activeTopicId: String(gData.topic_id) },
-          tx,
         });
         throw Errors.conflict(
           "You already have an active assessment session in progress. Complete or terminate it before starting another.",
@@ -208,13 +203,6 @@ export async function startOrResumeTopicAssessment(
         );
       }
     }
-
-    const lockedAttemptId = lockSnap.exists
-      ? (lockSnap.data()?.active_attempt_id as string | null | undefined)
-      : null;
-    const lockedAttemptSnap = lockedAttemptId
-      ? await tx.get(db.collection("assessment_attempts").doc(lockedAttemptId))
-      : null;
 
     let existingDoc =
       lockedAttemptSnap &&
@@ -225,39 +213,67 @@ export async function startOrResumeTopicAssessment(
           ? inProgressSnap.docs[0]!
           : null;
 
+    let expiredExistingAttempt: {
+      ref: FirebaseFirestore.DocumentReference;
+      id: string;
+      sessionId: string | null;
+    } | null = null;
+
     // Check if the existing in-progress attempt's heartbeat lease expired
     if (existingDoc) {
       const eData = existingDoc.data()!;
       const lastHbMs = eData.last_heartbeat_at ? Date.parse(String(eData.last_heartbeat_at)) : nowMs;
       if (nowMs - lastHbMs > heartbeatTimeoutMs) {
-        tx.update(existingDoc.ref, {
+        expiredExistingAttempt = {
+          ref: existingDoc.ref,
+          id: existingDoc.id,
+          sessionId: (eData.active_session_id as string | null) ?? null,
+        };
+        existingDoc = null;
+      }
+    }
+
+    const flushExpiredAttemptWrites = async () => {
+      if (expiredGlobalAttempt) {
+        tx.update(expiredGlobalAttempt.ref, {
           status: "abandoned",
           lifecycle_state: "ABANDONED",
           termination_reason: "HEARTBEAT_EXPIRED",
           terminated_at: now,
         });
         tx.set(
-          lockRef,
-          { student_id: studentId, topic_id: topicId, active_attempt_id: null, updated_at: now },
-          { merge: true }
-        );
-        tx.set(
-          globalLockRef,
-          { student_id: studentId, active_attempt_id: null, active_session_id: null, updated_at: now },
+          db.collection("student_topic_locks").doc(`${studentId}__${expiredGlobalAttempt.topicId}`),
+          { active_attempt_id: null, updated_at: now },
           { merge: true }
         );
         await recordIntegrityEvent({
           studentId,
+          assessmentId: expiredGlobalAttempt.topicId,
+          attemptId: expiredGlobalAttempt.id,
+          sessionId: expiredGlobalAttempt.sessionId,
+          eventType: "HEARTBEAT_EXPIRED",
+          metadata: { reason: "stale_global_lock_expired" },
+          tx,
+        });
+      }
+      if (expiredExistingAttempt) {
+        tx.update(expiredExistingAttempt.ref, {
+          status: "abandoned",
+          lifecycle_state: "ABANDONED",
+          termination_reason: "HEARTBEAT_EXPIRED",
+          terminated_at: now,
+        });
+        await recordIntegrityEvent({
+          studentId,
           assessmentId: topicId,
-          attemptId: existingDoc.id,
-          sessionId: (eData.active_session_id as string | null) ?? null,
+          attemptId: expiredExistingAttempt.id,
+          sessionId: expiredExistingAttempt.sessionId,
           eventType: "HEARTBEAT_EXPIRED",
           metadata: { reason: "attempt_lease_expired" },
           tx,
         });
-        existingDoc = null;
       }
-    }
+    };
 
     if (existingDoc) {
       const existing = existingDoc.data()!;
@@ -276,13 +292,14 @@ export async function startOrResumeTopicAssessment(
           sessionId: clientSessionId,
           eventType: "SESSION_CONFLICT",
           metadata: { reason: "mismatched_resume_session" },
-          tx,
         });
         throw Errors.conflict(
           "This assessment is already open in another browser session.",
           "SESSION_CONFLICT"
         );
       }
+
+      await flushExpiredAttemptWrites();
 
       if (!unlockSnap.exists && isFirstTopic) {
         tx.set(unlockRef, {
@@ -429,6 +446,8 @@ export async function startOrResumeTopicAssessment(
         unlocked_at: now,
       });
     }
+
+    await flushExpiredAttemptWrites();
 
     const questionDocById = new Map(questionsSnap.docs.map((d) => [d.id, d.data()]));
     const questionTimings: Record<string, ResolvedQuestionTiming> = {};

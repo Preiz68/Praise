@@ -243,4 +243,27 @@ describe("Assessment Security, Session Locking & Strict Termination", () => {
     expect(types).toContain("APP_OR_TAB_EXIT");
     expect(types).toContain("ASSESSMENT_TERMINATED");
   });
+
+  it("recovers cleanly when starting an assessment after an expired heartbeat lease", async () => {
+    await seedTwoTopics();
+    await seedStudent("stu-expired");
+    const db = fakeDb;
+
+    const first = await startOrResumeTopicAssessment("stu-expired", "topic-sec-1");
+    expect(first.resumed).toBe(false);
+
+    // Simulate stale heartbeat older than default 120s lease
+    const staleIso = new Date(Date.now() - 180_000).toISOString();
+    await db.collection("assessment_attempts").doc(first.attemptId).update({
+      last_heartbeat_at: staleIso,
+    });
+
+    const restarted = await startOrResumeTopicAssessment("stu-expired", "topic-sec-1");
+    expect(restarted.resumed).toBe(false);
+    expect(restarted.attemptId).not.toBe(first.attemptId);
+
+    const oldAttempt = await db.collection("assessment_attempts").doc(first.attemptId).get();
+    expect(oldAttempt.data()?.status).toBe("abandoned");
+    expect(oldAttempt.data()?.termination_reason).toBe("HEARTBEAT_EXPIRED");
+  });
 });
