@@ -522,8 +522,11 @@ export async function synchronizeQuestionBank(params: {
       emit();
       await flushSyncQueue(userId);
 
-      // Warm offline student routes in Service Worker
-      void warmStudentShellRoutes();
+      // Warm offline student routes (including unlocked topic assessment routes) in Service Worker
+      const unlockedTopicRoutes = diff.manifest.topics
+        .filter((t) => t.permanentlyUnlocked)
+        .map((t) => `/topics/${t.id}/assess`);
+      void warmStudentShellRoutes(unlockedTopicRoutes);
 
       const nowIso = new Date().toISOString();
       const prevMeta = await getSyncMeta(userId);

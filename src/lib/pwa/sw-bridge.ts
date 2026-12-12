@@ -10,12 +10,12 @@ export async function clearSwUserCaches(): Promise<void> {
   }
 }
 
-export async function warmStudentShellRoutes(): Promise<void> {
+export async function warmStudentShellRoutes(topicRoutes: string[] = []): Promise<void> {
   if (typeof window === "undefined" || !("serviceWorker" in navigator)) return;
   if (!navigator.onLine) return;
   try {
     const reg = await navigator.serviceWorker.ready;
-    reg.active?.postMessage({ type: "WARM_STUDENT_ROUTES" });
+    reg.active?.postMessage({ type: "WARM_STUDENT_ROUTES", topicRoutes });
   } catch {
     // Ignore when SW is unavailable
   }

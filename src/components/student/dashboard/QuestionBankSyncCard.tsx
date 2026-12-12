@@ -1,10 +1,12 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import {
   CheckCircle2,
   CloudDownload,
   HardDrive,
+  Play,
   RefreshCw,
   Trash2,
   WifiOff,
@@ -314,6 +316,14 @@ export function QuestionBankSyncCard() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {downloadedQuestionsCount > 0 && (
+              <Button variant="outline" size="sm" asChild>
+                <Link href="/practice">
+                  <Play className="h-3.5 w-3.5" />
+                  Practice Offline
+                </Link>
+              </Button>
+            )}
             {isOnline && diff && (
               <Button
                 variant="outline"

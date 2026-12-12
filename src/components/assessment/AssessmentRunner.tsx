@@ -54,6 +54,8 @@ import {
 } from "@/hooks/useAssessmentSecurity";
 import { useQuestionAnswerState } from "@/hooks/useQuestionAnswerState";
 import { useProctoringMonitor } from "@/hooks/useProctoringMonitor";
+import { useOnlineStatus } from "@/hooks/useOnlineStatus";
+import { OfflineTopicAssessmentFallback } from "@/components/offline/OfflineTopicAssessmentFallback";
 import { apiFetch } from "@/lib/http/client";
 import { cn } from "@/lib/utils/cn";
 import { formatDuration, formatPercent } from "@/lib/utils/format";
@@ -119,6 +121,7 @@ const SESSION_KEY_PREFIX = "praevail_assess_session_";
 
 export function AssessmentRunner({ topicId }: { topicId: string }) {
   const router = useRouter();
+  const { isOffline: isDeviceOffline } = useOnlineStatus();
   const [session, setSession] = useState<InitialSession | null>(null);
   const [topicInfo, setTopicInfo] = useState<TopicEntryInfo | null>(null);
   const [selectedQuestionCount, setSelectedQuestionCount] = useState(30);
@@ -302,6 +305,15 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
 
   useEffect(() => {
     let active = true;
+    if (typeof navigator !== "undefined" && !navigator.onLine) {
+      Promise.resolve().then(() => {
+        if (active) setLoading(false);
+      });
+      return () => {
+        active = false;
+      };
+    }
+
     const storedSessionId =
       typeof window !== "undefined"
         ? (window.sessionStorage.getItem(`${SESSION_KEY_PREFIX}${topicId}`) ?? undefined)
@@ -836,6 +848,10 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
         <Skeleton className="h-[360px] w-full rounded-2xl" />
       </div>
     );
+  }
+
+  if (isDeviceOffline && !session) {
+    return <OfflineTopicAssessmentFallback topicId={topicId} />;
   }
 
   if (!session && topicInfo) {

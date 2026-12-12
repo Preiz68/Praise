@@ -1,7 +1,8 @@
 "use client";
 
 import React from "react";
-import { WifiOff, RefreshCw } from "lucide-react";
+import Link from "next/link";
+import { WifiOff, RefreshCw, HardDriveDownload } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 
@@ -15,12 +16,18 @@ export default function OfflinePage() {
           </div>
           <CardTitle>You are offline</CardTitle>
           <CardDescription>
-            Praevail verifies all assessment answers and progression directly with the server.
-            Reconnect to continue your session safely.
+            Formal exams and uncached pages require an internet connection. You can still practise
+            your downloaded questions offline.
           </CardDescription>
         </CardHeader>
-        <CardContent>
-          <Button className="w-full" onClick={() => window.location.reload()}>
+        <CardContent className="space-y-2.5">
+          <Button className="w-full" asChild>
+            <Link href="/practice">
+              <HardDriveDownload className="h-4 w-4" />
+              Open Offline Practice
+            </Link>
+          </Button>
+          <Button variant="outline" className="w-full" onClick={() => window.location.reload()}>
             <RefreshCw className="h-4 w-4" />
             Retry Connection
           </Button>

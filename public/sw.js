@@ -1,7 +1,8 @@
-const SHELL_CACHE = "praevail-shell-v3";
-const ROUTE_CACHE = "praevail-routes-v3";
+const SHELL_CACHE = "praevail-shell-v4";
+const ROUTE_CACHE = "praevail-routes-v4";
+const RSC_CACHE = "praevail-rsc-v1";
 const MEDIA_CACHE = "praevail-media-v1";
-const VALID_CACHES = new Set([SHELL_CACHE, ROUTE_CACHE, MEDIA_CACHE]);
+const VALID_CACHES = new Set([SHELL_CACHE, ROUTE_CACHE, RSC_CACHE, MEDIA_CACHE]);
 
 const PRECACHE_URLS = [
   "/offline",
@@ -22,6 +23,8 @@ const OFFLINE_CAPABLE_STUDENT_ROUTES = [
   "/rankings",
 ];
 
+const WARM_PRIORITY_ROUTES = ["/dashboard", "/practice", "/subjects", "/history"];
+
 const STRICT_NETWORK_ONLY_PREFIXES = [
   "/admin",
   "/login",
@@ -33,13 +36,16 @@ function isStrictNetworkOnlyNavigation(pathname) {
   if (STRICT_NETWORK_ONLY_PREFIXES.some((prefix) => pathname.startsWith(prefix))) {
     return true;
   }
-  if (pathname.startsWith("/topics/") && pathname.endsWith("/assess")) {
+  if (pathname.startsWith("/quizzes/") && pathname.endsWith("/take")) {
     return true;
   }
   return false;
 }
 
 function isOfflineCapableStudentRoute(pathname) {
+  if (pathname.startsWith("/topics/") && pathname.endsWith("/assess")) {
+    return true;
+  }
   return OFFLINE_CAPABLE_STUDENT_ROUTES.some(
     (route) => pathname === route || pathname.startsWith(`${route}/`)
   );
@@ -81,23 +87,44 @@ self.addEventListener("message", (event) => {
 
   if (data.type === "CLEAR_USER_CACHE") {
     event.waitUntil(
-      Promise.all([caches.delete(ROUTE_CACHE), caches.delete(MEDIA_CACHE)])
+      Promise.all([
+        caches.delete(ROUTE_CACHE),
+        caches.delete(RSC_CACHE),
+        caches.delete(MEDIA_CACHE),
+      ])
     );
     return;
   }
 
   if (data.type === "WARM_STUDENT_ROUTES") {
+    const extraRoutes = Array.isArray(data.topicRoutes)
+      ? data.topicRoutes.filter((r) => typeof r === "string" && r.startsWith("/topics/")).slice(0, 25)
+      : [];
+    const routesToWarm = [...WARM_PRIORITY_ROUTES, ...extraRoutes];
+
     event.waitUntil(
-      caches.open(ROUTE_CACHE).then(async (cache) => {
+      Promise.all([
+        caches.open(ROUTE_CACHE),
+        caches.open(RSC_CACHE),
+      ]).then(async ([routeCache, rscCache]) => {
         await Promise.allSettled(
-          OFFLINE_CAPABLE_STUDENT_ROUTES.map(async (route) => {
-            const existing = await cache.match(route);
-            if (existing) return;
-            const res = await fetch(route, { credentials: "same-origin" });
-            if (res.ok && !res.redirected) {
-              await cache.put(route, res.clone());
-            }
-          })
+          routesToWarm.flatMap((route) => [
+            (async () => {
+              const res = await fetch(route, { credentials: "same-origin" });
+              if (res.ok && !res.redirected) {
+                await routeCache.put(route, res.clone());
+              }
+            })(),
+            (async () => {
+              const res = await fetch(route, {
+                credentials: "same-origin",
+                headers: { RSC: "1" },
+              });
+              if (res.ok && !res.redirected) {
+                await rscCache.put(route, res.clone());
+              }
+            })(),
+          ])
         );
       })
     );
@@ -142,7 +169,28 @@ self.addEventListener("fetch", (event) => {
   // NEVER cache API requests, answer submissions, sync metadata, or auth endpoints
   if (url.pathname.startsWith("/api/")) return;
 
-  // Navigation requests
+  // Next.js App Router client-side RSC navigations (<Link href="...">)
+  if (request.headers.get("RSC") === "1" && isOfflineCapableStudentRoute(url.pathname)) {
+    event.respondWith(
+      fetch(request)
+        .then(async (response) => {
+          if (response.ok && !response.redirected) {
+            const rscCache = await caches.open(RSC_CACHE);
+            await rscCache.put(url.pathname, response.clone());
+          }
+          return response;
+        })
+        .catch(async () => {
+          const rscCache = await caches.open(RSC_CACHE);
+          const cached = await rscCache.match(url.pathname);
+          if (cached) return cached;
+          return Response.error();
+        })
+    );
+    return;
+  }
+
+  // Full document navigation requests
   if (request.mode === "navigate") {
     if (isStrictNetworkOnlyNavigation(url.pathname)) {
       event.respondWith(
