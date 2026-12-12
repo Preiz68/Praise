@@ -9,6 +9,7 @@ import { CompetitiveOverviewCard } from "@/components/student/dashboard/Competit
 import { PerformancePreviewCard } from "@/components/student/dashboard/PerformancePreviewCard";
 import { RecentActivityCard } from "@/components/student/dashboard/RecentActivityCard";
 import { DashboardFocusRefresher } from "@/components/student/dashboard/DashboardFocusRefresher";
+import { QuestionBankSyncCard } from "@/components/student/dashboard/QuestionBankSyncCard";
 import {
   computeShortTermTrend,
   resolveContinueLearningTarget,
@@ -55,6 +56,8 @@ export default async function StudentDashboardPage() {
             hasSubjects={subjects.length > 0}
             allMastered={allMastered}
           />
+
+          <QuestionBankSyncCard />
 
           <div className="hidden lg:block">
             <AcademicOverviewCard

@@ -26,9 +26,15 @@ import {
   MoreHorizontal,
   Upload,
   ShieldAlert,
+  WifiOff,
 } from "lucide-react";
 import { cn } from "@/lib/utils/cn";
 import { getFirebaseClientAuth } from "@/lib/firebase/client";
+import { useOnlineStatus } from "@/hooks/useOnlineStatus";
+import { clearSwUserCaches } from "@/lib/pwa/sw-bridge";
+import { clearUserOfflineData } from "@/lib/offline/db";
+import { OfflineSyncCoordinator } from "@/components/pwa/OfflineSyncCoordinator";
+import { AppUserProvider } from "@/components/providers/UserContext";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 
@@ -122,6 +128,7 @@ export function AppShell({
   const pathname = usePathname();
   const router = useRouter();
   const queryClient = useQueryClient();
+  const { isOffline } = useOnlineStatus();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
 
@@ -191,6 +198,10 @@ export function AppShell({
         await signOut(getFirebaseClientAuth());
       } catch {
         // Ignore client SDK sign-out errors
+      }
+      await clearSwUserCaches();
+      if (userId) {
+        await clearUserOfflineData(userId, { preservePendingSync: true }).catch(() => {});
       }
       queryClient.clear();
       router.replace("/login");
@@ -328,7 +339,9 @@ export function AppShell({
   );
 
   return (
-    <div className="min-h-screen bg-background lg:flex">
+    <AppUserProvider value={{ userId, userName, userEmail, role }}>
+      <div className="min-h-screen bg-background lg:flex">
+        <OfflineSyncCoordinator userId={userId} role={role} />
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[60] focus:rounded-lg focus:bg-primary focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-primary-foreground focus:shadow-lg"
@@ -360,6 +373,12 @@ export function AppShell({
         </Link>
 
         <div className="flex items-center gap-2">
+          {isOffline && (
+            <Badge variant="warning" className="gap-1 text-[11px]">
+              <WifiOff className="h-3 w-3" />
+              Offline
+            </Badge>
+          )}
           <div className="hidden sm:flex items-center gap-2 rounded-full bg-secondary/70 px-2.5 py-1 text-xs font-medium text-foreground">
             <span className="flex h-5 w-5 items-center justify-center rounded-full bg-primary/15 text-[10px] font-bold text-primary">
               {initials}
@@ -398,6 +417,21 @@ export function AppShell({
 
       {/* Main Content */}
       <main id="main-content" className="flex-1 lg:pl-64">
+        {isOffline && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="border-b border-warning/25 bg-warning/10 px-4 py-2 text-xs text-foreground sm:px-6 lg:px-8"
+          >
+            <div className="mx-auto flex max-w-6xl items-center gap-2">
+              <WifiOff className="h-3.5 w-3.5 shrink-0 text-warning" />
+              <span>
+                <strong>Offline Mode</strong> — You can access downloaded subjects and practice
+                offline. Connect to sync updates or take online-only exams.
+              </span>
+            </div>
+          </div>
+        )}
         <div className="mx-auto max-w-6xl px-4 pb-24 pt-5 sm:px-6 sm:pt-7 lg:px-8 lg:pb-10 lg:pt-8">
           {children}
         </div>
@@ -457,6 +491,7 @@ export function AppShell({
           </button>
         </div>
       </nav>
-    </div>
+      </div>
+    </AppUserProvider>
   );
 }

@@ -24,6 +24,7 @@ import {
   useAdminOverviewQuery,
   type AdminOverviewDTO,
 } from "@/hooks/queries/useAdminQueries";
+import { AdminSyncManagementCard } from "@/components/admin/AdminSyncManagementCard";
 
 export function AdminOverviewClient({ initialData }: { initialData: AdminOverviewDTO }) {
   const overviewQuery = useAdminOverviewQuery(initialData);
@@ -317,6 +318,8 @@ export function AdminOverviewClient({ initialData }: { initialData: AdminOvervie
           </CardContent>
         </Card>
       </div>
+
+      <AdminSyncManagementCard />
     </div>
   );
 }

@@ -71,7 +71,7 @@ export const mcqOptionInputSchema = z.object({
 
 export const questionInputSchema = z.object({
   questionSetId: uuidSchema,
-  questionType: z.enum(["mcq", "short_answer", "numerical", "essay"]),
+  questionType: z.enum(["mcq", "multiple_select", "short_answer", "numerical", "essay"]),
   promptMarkdown: z.string().trim().min(3).max(10000),
   difficulty: z.enum(["easy", "medium", "hard", "very_hard"]).default("medium"),
   timeOverrideSeconds: z.number().int().min(5).max(3600).optional().nullable(),
@@ -194,36 +194,42 @@ export const integrityEventSchema = z.object({
     .optional(),
 });
 
+export const submittedAnswerSchema = z.discriminatedUnion("questionType", [
+  z.object({
+    questionType: z.literal("mcq"),
+    selectedOptionId: uuidSchema,
+  }),
+  z.object({
+    questionType: z.literal("multiple_select"),
+    selectedOptionIds: z.array(uuidSchema).min(1, "Select at least one option"),
+  }),
+  z.object({
+    questionType: z.literal("short_answer"),
+    textAnswer: z.string().trim().min(1, "Please enter an answer").max(1000),
+  }),
+  z.object({
+    questionType: z.literal("numerical"),
+    numericValue: z
+      .string()
+      .trim()
+      .min(1, "Please enter a number")
+      .refine((val) => !Number.isNaN(Number(val)) && Number.isFinite(Number(val)), {
+        message: "Must be a valid finite number",
+      }),
+    unit: z.string().trim().max(40).optional(),
+  }),
+  z.object({
+    questionType: z.literal("essay"),
+    essayText: z.string().trim().min(1, "Please enter a response").max(20000),
+  }),
+]);
+
 export const submitAnswerSchema = z.object({
   questionId: uuidSchema,
   idempotencyKey: z.string().min(8).max(128).optional(),
   sessionId: uuidSchema.optional(),
   timeSpentSeconds: z.number().int().min(0).max(3600).default(0),
-  answer: z.discriminatedUnion("questionType", [
-    z.object({
-      questionType: z.literal("mcq"),
-      selectedOptionId: uuidSchema,
-    }),
-    z.object({
-      questionType: z.literal("short_answer"),
-      textAnswer: z.string().trim().min(1, "Please enter an answer").max(1000),
-    }),
-    z.object({
-      questionType: z.literal("numerical"),
-      numericValue: z
-        .string()
-        .trim()
-        .min(1, "Please enter a number")
-        .refine((val) => !Number.isNaN(Number(val)) && Number.isFinite(Number(val)), {
-          message: "Must be a valid finite number",
-        }),
-      unit: z.string().trim().max(40).optional(),
-    }),
-    z.object({
-      questionType: z.literal("essay"),
-      essayText: z.string().trim().min(1, "Please enter a response").max(20000),
-    }),
-  ]),
+  answer: submittedAnswerSchema,
 });
 
 export const heartbeatSchema = z.object({

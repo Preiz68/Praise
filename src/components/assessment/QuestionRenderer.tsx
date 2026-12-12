@@ -1,10 +1,12 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useState } from "react";
 import Image from "next/image";
 import { Check } from "lucide-react";
 import { MathText } from "@/components/math/MathText";
 import { StudentMathInput } from "@/components/math/StudentMathInput";
+import { useAppUser } from "@/components/providers/UserContext";
+import { getMediaAsset } from "@/lib/offline/db";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
@@ -54,6 +56,58 @@ export function buildAnswerPayload(
     numericValue: state.numericValue,
     unit: state.unitValue.trim() || undefined,
   };
+}
+
+function OfflineQuestionImage({
+  imageId,
+  publicUrl,
+  altText,
+  protectedMode,
+}: {
+  imageId: string;
+  publicUrl: string;
+  altText: string;
+  protectedMode: boolean;
+}) {
+  const user = useAppUser();
+  const [fallbackForUrl, setFallbackForUrl] = useState<{ url: string; blobUrl: string } | null>(
+    null
+  );
+  const src = fallbackForUrl?.url === publicUrl ? fallbackForUrl.blobUrl : publicUrl;
+
+  useEffect(() => {
+    const blobUrl = fallbackForUrl?.blobUrl;
+    return () => {
+      if (blobUrl && blobUrl.startsWith("blob:")) {
+        URL.revokeObjectURL(blobUrl);
+      }
+    };
+  }, [fallbackForUrl]);
+
+  async function handleError() {
+    if (fallbackForUrl?.url === publicUrl || !user?.userId) return;
+    try {
+      const asset = await getMediaAsset(user.userId, imageId);
+      if (asset?.blob) {
+        setFallbackForUrl({ url: publicUrl, blobUrl: URL.createObjectURL(asset.blob) });
+      }
+    } catch {
+      // Ignore if offline asset unavailable
+    }
+  }
+
+  return (
+    <Image
+      src={src}
+      alt={altText || "Question illustration"}
+      fill
+      unoptimized
+      draggable={protectedMode ? false : undefined}
+      sizes="(max-width: 768px) 100vw, 50vw"
+      className="object-contain"
+      onError={() => void handleError()}
+    />
+  );
 }
 
 export function QuestionRenderer({
@@ -109,14 +163,11 @@ export function QuestionRenderer({
                 className="overflow-hidden rounded-xl border border-border/90 bg-secondary/35 p-3"
               >
                 <div className="relative aspect-video w-full">
-                  <Image
-                    src={img.public_url}
-                    alt={img.alt_text || "Question illustration"}
-                    fill
-                    unoptimized
-                    draggable={protectedMode ? false : undefined}
-                    sizes="(max-width: 768px) 100vw, 50vw"
-                    className="object-contain"
+                  <OfflineQuestionImage
+                    imageId={img.id}
+                    publicUrl={img.public_url}
+                    altText={img.alt_text}
+                    protectedMode={protectedMode}
                   />
                 </div>
                 {img.alt_text && (

@@ -114,6 +114,40 @@ export function validateSubmittedAnswerWithDetails(
     };
   }
 
+  if (submitted.questionType === "multiple_select") {
+    const expectedIds = Array.from(
+      new Set(
+        acceptedRows
+          .map((r) => r.correct_option_id)
+          .filter((id): id is string => typeof id === "string" && id.length > 0)
+      )
+    ).sort();
+    const selectedIds = Array.from(
+      new Set(
+        (submitted.selectedOptionIds ?? []).filter(
+          (id): id is string => typeof id === "string" && id.length > 0
+        )
+      )
+    ).sort();
+
+    const isCorrect =
+      expectedIds.length > 0 &&
+      selectedIds.length === expectedIds.length &&
+      expectedIds.every((id, idx) => id === selectedIds[idx]);
+
+    return {
+      isCorrect,
+      matchedRuleId: isCorrect ? (acceptedRows[0]?.id ?? null) : null,
+      matchedExpression: expectedIds.join(","),
+      gradingMethod: "multiple_select",
+      normalizedStudentInput: selectedIds.join(","),
+      originalStudentInput: selectedIds.join(","),
+      reason: isCorrect
+        ? "Selected options match all required answer keys"
+        : "Selected options do not match all required answer keys",
+    };
+  }
+
   if (submitted.questionType === "short_answer") {
     const rawText = submitted.textAnswer ?? "";
     if (!rawText.trim()) {

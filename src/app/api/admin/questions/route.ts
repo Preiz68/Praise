@@ -5,6 +5,7 @@ import { mapSnapDocs } from "@/lib/firebase/firestore-helpers";
 import { createProtectedRoute } from "@/lib/http/handler";
 import { docIdSchema, questionInputSchema } from "@/lib/validation/schemas";
 import { createStructuredQuestion } from "@/modules/question-bank/service";
+import { bumpQuestionSetVersion } from "@/modules/sync/service";
 
 export const GET = createProtectedRoute(
   {
@@ -152,6 +153,7 @@ export const POST = createProtectedRoute(
   },
   async ({ auth, body }) => {
     const question = await createStructuredQuestion(body);
+    await bumpQuestionSetVersion(body.questionSetId, "curriculum").catch(() => {});
 
     await logAdminAudit({
       adminId: auth.userId,

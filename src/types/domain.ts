@@ -1,5 +1,5 @@
 export type UserRole = "student" | "admin";
-export type QuestionType = "mcq" | "short_answer" | "numerical" | "essay";
+export type QuestionType = "mcq" | "multiple_select" | "short_answer" | "numerical" | "essay";
 export type QuestionDifficulty = "easy" | "medium" | "hard" | "very_hard";
 export type QuestionStatus = "draft" | "needs_review" | "published" | "archived";
 export type ToleranceType = "absolute" | "percentage";
@@ -59,6 +59,7 @@ export interface SanitizedQuestionDTO {
 export interface SubmittedAnswerPayload {
   questionType: QuestionType;
   selectedOptionId?: string;
+  selectedOptionIds?: string[];
   textAnswer?: string;
   numericValue?: string;
   unit?: string;

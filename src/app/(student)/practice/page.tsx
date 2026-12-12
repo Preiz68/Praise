@@ -13,6 +13,8 @@ import {
   Info,
   AlertTriangle,
   LogOut,
+  WifiOff,
+  HardDriveDownload,
 } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -40,6 +42,8 @@ import {
 } from "@/hooks/queries/usePlatformQueries";
 import { apiFetch } from "@/lib/http/client";
 import { formatPercent } from "@/lib/utils/format";
+import { useOnlineStatus } from "@/hooks/useOnlineStatus";
+import { OfflinePracticeRunner } from "@/components/offline/OfflinePracticeRunner";
 import type { SanitizedQuestionDTO } from "@/types/domain";
 
 interface PracticeSession {
@@ -67,6 +71,8 @@ interface PracticeSubmitResponse {
 
 export default function PracticePage() {
   const queryClient = useQueryClient();
+  const { isOffline } = useOnlineStatus();
+  const [practiceSource, setPracticeSource] = useState<"auto" | "online" | "offline">("auto");
   const catalogQuery = usePracticeCatalogQuery();
   const historyQuery = usePracticeHistoryQuery();
 
@@ -272,7 +278,34 @@ export default function PracticePage() {
         </span>
       </Alert>
 
-      {!session ? (
+      {!session && (
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            size="sm"
+            variant={!isOffline && practiceSource !== "offline" ? "default" : "outline"}
+            disabled={isOffline}
+            onClick={() => setPracticeSource("online")}
+          >
+            Online Practice
+          </Button>
+          <Button
+            size="sm"
+            variant={isOffline || practiceSource === "offline" ? "default" : "outline"}
+            onClick={() => setPracticeSource("offline")}
+          >
+            {isOffline ? (
+              <WifiOff className="h-3.5 w-3.5" />
+            ) : (
+              <HardDriveDownload className="h-3.5 w-3.5" />
+            )}
+            Downloaded (Zero Data)
+          </Button>
+        </div>
+      )}
+
+      {!session && (isOffline || practiceSource === "offline") ? (
+        <OfflinePracticeRunner />
+      ) : !session ? (
         <div className="grid gap-6 lg:grid-cols-2">
           <Card>
             <CardHeader>

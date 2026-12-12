@@ -41,7 +41,7 @@ export interface AnswerValidationDetail {
   isCorrect: boolean;
   matchedRuleId: string | null;
   matchedExpression: string | null;
-  gradingMethod: EquivalenceMode | "mcq" | "numerical" | "none";
+  gradingMethod: EquivalenceMode | "mcq" | "multiple_select" | "numerical" | "none";
   normalizedStudentInput: string;
   originalStudentInput: string;
   reason?: string;
