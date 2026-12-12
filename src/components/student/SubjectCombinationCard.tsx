@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { BookOpen, Check, Loader2, Save } from "lucide-react";
 import { apiFetch } from "@/lib/http/client";
@@ -30,7 +30,7 @@ interface SubjectsResponse {
 
 export function SubjectCombinationCard() {
   const queryClient = useQueryClient();
-  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [draftIds, setDraftIds] = useState<string[] | null>(null);
   const [feedback, setFeedback] = useState<{ type: "success" | "destructive"; text: string } | null>(
     null
   );
@@ -40,11 +40,7 @@ export function SubjectCombinationCard() {
     queryFn: () => apiFetch<SubjectsResponse>("/api/profile/subjects"),
   });
 
-  useEffect(() => {
-    if (data?.combination?.registeredSubjectIds) {
-      setSelectedIds(data.combination.registeredSubjectIds);
-    }
-  }, [data?.combination?.registeredSubjectIds]);
+  const selectedIds = draftIds ?? data?.combination?.registeredSubjectIds ?? [];
 
   const saveMutation = useMutation({
     mutationFn: (subjectIds: string[]) =>
@@ -53,6 +49,7 @@ export function SubjectCombinationCard() {
         body: JSON.stringify({ subjectIds }),
       }),
     onSuccess: () => {
+      setDraftIds(null);
       queryClient.invalidateQueries({ queryKey: ["profile", "subjects"] });
       setFeedback({ type: "success", text: "Subject combination saved." });
     },
@@ -66,9 +63,10 @@ export function SubjectCombinationCard() {
 
   function toggleSubject(id: string) {
     setFeedback(null);
-    setSelectedIds((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
-    );
+    setDraftIds((prev) => {
+      const base = prev ?? data?.combination?.registeredSubjectIds ?? [];
+      return base.includes(id) ? base.filter((item) => item !== id) : [...base, id];
+    });
   }
 
   const available = data?.availableSubjects ?? [];

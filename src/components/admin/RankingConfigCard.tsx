@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, Save, Trophy } from "lucide-react";
 import { apiFetch } from "@/lib/http/client";
@@ -14,10 +14,7 @@ import type { QualifyingAttemptPolicy, RankingConfiguration } from "@/modules/ra
 
 export function RankingConfigCard() {
   const queryClient = useQueryClient();
-  const [dailyWeight, setDailyWeight] = useState(30);
-  const [structuredWeight, setStructuredWeight] = useState(30);
-  const [quizBatchWeight, setQuizBatchWeight] = useState(40);
-  const [policy, setPolicy] = useState<QualifyingAttemptPolicy>("latest");
+  const [draft, setDraft] = useState<Partial<RankingConfiguration> | null>(null);
   const [feedback, setFeedback] = useState<{ type: "success" | "destructive"; text: string } | null>(
     null
   );
@@ -27,14 +24,12 @@ export function RankingConfigCard() {
     queryFn: () => apiFetch<{ config: RankingConfiguration }>("/api/admin/ranking-config"),
   });
 
-  useEffect(() => {
-    if (data?.config) {
-      setDailyWeight(data.config.dailyWeight);
-      setStructuredWeight(data.config.structuredAssessmentWeight);
-      setQuizBatchWeight(data.config.quizBatchWeight);
-      setPolicy(data.config.qualifyingAttemptPolicy);
-    }
-  }, [data?.config]);
+  const dailyWeight = draft?.dailyWeight ?? data?.config?.dailyWeight ?? 30;
+  const structuredWeight =
+    draft?.structuredAssessmentWeight ?? data?.config?.structuredAssessmentWeight ?? 30;
+  const quizBatchWeight = draft?.quizBatchWeight ?? data?.config?.quizBatchWeight ?? 40;
+  const policy =
+    draft?.qualifyingAttemptPolicy ?? data?.config?.qualifyingAttemptPolicy ?? "latest";
 
   const saveMutation = useMutation({
     mutationFn: () =>
@@ -48,6 +43,7 @@ export function RankingConfigCard() {
         }),
       }),
     onSuccess: () => {
+      setDraft(null);
       queryClient.invalidateQueries({ queryKey: ["admin", "ranking-config"] });
       setFeedback({ type: "success", text: "Global ranking weights updated." });
     },
@@ -84,7 +80,9 @@ export function RankingConfigCard() {
               min={0}
               max={100}
               value={dailyWeight}
-              onChange={(e) => setDailyWeight(Number(e.target.value) || 0)}
+              onChange={(e) =>
+                setDraft((prev) => ({ ...prev, dailyWeight: Number(e.target.value) || 0 }))
+              }
             />
           </div>
           <div className="space-y-1.5">
@@ -94,7 +92,12 @@ export function RankingConfigCard() {
               min={0}
               max={100}
               value={structuredWeight}
-              onChange={(e) => setStructuredWeight(Number(e.target.value) || 0)}
+              onChange={(e) =>
+                setDraft((prev) => ({
+                  ...prev,
+                  structuredAssessmentWeight: Number(e.target.value) || 0,
+                }))
+              }
             />
           </div>
           <div className="space-y-1.5">
@@ -104,7 +107,9 @@ export function RankingConfigCard() {
               min={0}
               max={100}
               value={quizBatchWeight}
-              onChange={(e) => setQuizBatchWeight(Number(e.target.value) || 0)}
+              onChange={(e) =>
+                setDraft((prev) => ({ ...prev, quizBatchWeight: Number(e.target.value) || 0 }))
+              }
             />
           </div>
         </div>
@@ -113,7 +118,12 @@ export function RankingConfigCard() {
           <Label>Qualifying Attempt Policy (Retake Handling)</Label>
           <Select
             value={policy}
-            onChange={(e) => setPolicy(e.target.value as QualifyingAttemptPolicy)}
+            onChange={(e) =>
+              setDraft((prev) => ({
+                ...prev,
+                qualifyingAttemptPolicy: e.target.value as QualifyingAttemptPolicy,
+              }))
+            }
           >
             <option value="latest">Latest Approved Attempt</option>
             <option value="best">Best Approved Attempt</option>

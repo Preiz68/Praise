@@ -37,7 +37,7 @@ import type {
   StudentQuizBatchCardDTO,
 } from "@/modules/quiz-batches/student-service";
 import type { FinalizeQuizBatchResult } from "@/modules/quiz-batches/grading-service";
-import type { SubmittedAnswerPayload } from "@/types/domain";
+import type { SanitizedQuestionDTO, SubmittedAnswerPayload } from "@/types/domain";
 import { cn } from "@/lib/utils/cn";
 
 export function QuizBatchRunner({ batchId }: { batchId: string }) {
@@ -93,6 +93,27 @@ export function QuizBatchRunner({ batchId }: { batchId: string }) {
     };
   }, [batchId]);
 
+  function hydrateInputsForQuestion(
+    question: SanitizedQuestionDTO | null,
+    answersMap: Record<string, SubmittedAnswerPayload>
+  ) {
+    if (!question) return;
+    const saved = answersMap[question.id];
+    setSelectedOptionId(saved?.questionType === "mcq" ? (saved.selectedOptionId ?? "") : "");
+    setSelectedOptionIds(
+      saved?.questionType === "multiple_select" ? (saved.selectedOptionIds ?? []) : []
+    );
+    setTextAnswer(
+      saved?.questionType === "short_answer"
+        ? (saved.textAnswer ?? "")
+        : saved?.questionType === "essay"
+          ? (saved.essayText ?? "")
+          : ""
+    );
+    setNumericValue(saved?.questionType === "numerical" ? (saved.numericValue ?? "") : "");
+    setUnitValue(saved?.questionType === "numerical" ? (saved.unit ?? "") : "");
+  }
+
   const startSession = useCallback(
     async (checks?: {
       monitoringConsent: boolean;
@@ -117,6 +138,7 @@ export function QuizBatchRunner({ batchId }: { batchId: string }) {
           }
         }
         setAnswersByQ(restored);
+        hydrateInputsForQuestion(data.questions[0] ?? null, restored);
         const deadlineMs = Date.parse(data.deadlineAt);
         const serverNowMs = Date.parse(data.serverNow);
         if (Number.isFinite(deadlineMs) && Number.isFinite(serverNowMs)) {
@@ -141,30 +163,14 @@ export function QuizBatchRunner({ batchId }: { batchId: string }) {
       !starting &&
       !error
     ) {
-      startSession();
+      const timer = setTimeout(() => {
+        void startSession();
+      }, 0);
+      return () => clearTimeout(timer);
     }
   }, [metaLoading, batchCard, session, starting, error, startSession]);
 
   const currentQuestion = session?.questions[currentIndex] ?? null;
-
-  // Sync controlled inputs when question changes
-  useEffect(() => {
-    if (!currentQuestion) return;
-    const saved = answersByQ[currentQuestion.id];
-    setSelectedOptionId(saved?.questionType === "mcq" ? (saved.selectedOptionId ?? "") : "");
-    setSelectedOptionIds(
-      saved?.questionType === "multiple_select" ? (saved.selectedOptionIds ?? []) : []
-    );
-    setTextAnswer(
-      saved?.questionType === "short_answer"
-        ? (saved.textAnswer ?? "")
-        : saved?.questionType === "essay"
-          ? (saved.essayText ?? "")
-          : ""
-    );
-    setNumericValue(saved?.questionType === "numerical" ? (saved.numericValue ?? "") : "");
-    setUnitValue(saved?.questionType === "numerical" ? (saved.unit ?? "") : "");
-  }, [currentQuestion, answersByQ]);
 
   const handleFinalize = useCallback(
     async (mode: "submit" | "expire" | "terminate", reason?: string) => {
@@ -179,13 +185,17 @@ export function QuizBatchRunner({ batchId }: { batchId: string }) {
           }
         );
         setFinalResult(res);
+        if (mediaStream) {
+          for (const t of mediaStream.getTracks()) t.stop();
+          setMediaStream(null);
+        }
       } catch (err) {
         setError(err instanceof Error ? err.message : "Failed to finalize assessment.");
       } finally {
         setFinalizing(false);
       }
     },
-    [session, finalizing, finalResult, batchId]
+    [session, finalizing, finalResult, batchId, mediaStream]
   );
 
   // Server-authoritative countdown tick
@@ -228,13 +238,6 @@ export function QuizBatchRunner({ batchId }: { batchId: string }) {
     attemptId: session?.attemptId ?? null,
     sessionId: session?.sessionId ?? null,
   });
-
-  useEffect(() => {
-    if (finalResult && mediaStream) {
-      for (const t of mediaStream.getTracks()) t.stop();
-      setMediaStream(null);
-    }
-  }, [finalResult, mediaStream]);
 
   useEffect(() => {
     return () => {
@@ -299,6 +302,8 @@ export function QuizBatchRunner({ batchId }: { batchId: string }) {
   async function goToQuestion(idx: number) {
     await saveCurrentAnswer();
     setCurrentIndex(idx);
+    const nextQ = session?.questions[idx] ?? null;
+    hydrateInputsForQuestion(nextQ, answersByQ);
   }
 
   if (metaLoading || (starting && !session)) {
