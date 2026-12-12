@@ -11,7 +11,6 @@ const monitoringSessionSchema = z.object({
   consentAcknowledged: z.boolean(),
   cameraStatus: z.enum(["granted", "denied", "unavailable", "disabled"]),
   microphoneStatus: z.enum(["granted", "denied", "unavailable", "disabled"]),
-  alternativeArrangementRequested: z.boolean().default(false),
   deviceSummary: z.string().max(200).optional(),
 });
 
@@ -50,7 +49,6 @@ export const POST = createProtectedRoute<typeof monitoringSessionSchema, { attem
           consent_acknowledged: body.consentAcknowledged,
           camera_status: body.cameraStatus,
           microphone_status: body.microphoneStatus,
-          alternative_arrangement_requested: body.alternativeArrangementRequested,
           device_summary: body.deviceSummary ?? null,
           raw_media_retained: false,
           retention_expires_at: expiresAt,
@@ -75,7 +73,6 @@ export const POST = createProtectedRoute<typeof monitoringSessionSchema, { attem
       metadata: {
         cameraStatus: body.cameraStatus,
         microphoneStatus: body.microphoneStatus,
-        alternativeArrangement: body.alternativeArrangementRequested,
       },
     });
 

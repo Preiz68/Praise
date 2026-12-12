@@ -7,7 +7,7 @@ import { registerSchema } from "@/lib/validation/schemas";
 export const POST = createPublicRoute(
   {
     routeName: "POST /api/auth/register",
-    rateLimit: { keyPrefix: "register", maxRequests: 10, windowMs: 60_000 },
+    rateLimit: { keyPrefix: "register", maxRequests: 60, windowMs: 60_000 },
     bodySchema: registerSchema,
   },
   async ({ body, requestId }) => {

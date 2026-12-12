@@ -23,7 +23,7 @@ const sessionRequestSchema = z.object({
 export const POST = createPublicRoute(
   {
     routeName: "POST /api/auth/session",
-    rateLimit: { keyPrefix: "auth-session", maxRequests: 25, windowMs: 60_000 },
+    rateLimit: { keyPrefix: "auth-session", maxRequests: 100, windowMs: 60_000 },
     bodySchema: sessionRequestSchema,
   },
   async ({ body, requestId }) => {
@@ -102,7 +102,7 @@ export const POST = createPublicRoute(
 export const GET = createPublicRoute(
   {
     routeName: "GET /api/auth/session",
-    rateLimit: { keyPrefix: "auth-session-sync", maxRequests: 30, windowMs: 60_000 },
+    rateLimit: { keyPrefix: "auth-session-sync", maxRequests: 120, windowMs: 60_000 },
   },
   async ({ request }) => {
     const sessionCookie = request.cookies.get(SESSION_COOKIE_NAME)?.value;

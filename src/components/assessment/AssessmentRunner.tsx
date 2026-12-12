@@ -161,7 +161,6 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
   const [cameraPermStatus, setCameraPermStatus] = useState<"idle" | "granted" | "denied" | "unavailable">("idle");
   const [micPermStatus, setMicPermStatus] = useState<"idle" | "granted" | "denied" | "unavailable">("idle");
   const [testingDevices, setTestingDevices] = useState(false);
-  const [alternativeArrangement, setAlternativeArrangement] = useState(false);
   const clockOffsetRef = useRef<number>(0);
   const expireTriggeredRef = useRef<boolean>(false);
   const questionStartRef = useRef<number>(0);
@@ -231,7 +230,7 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
       questionStartRef.current = Date.now();
       idempotencyKeyRef.current = crypto.randomUUID();
     },
-    [resetAnswerInputs, topicId]
+    [resetAnswerInputs, setNumericValue, setSelectedOptionId, setTextAnswer, setUnitValue, topicId]
   );
 
   const startSession = useCallback(
@@ -282,7 +281,6 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
                 : micPermStatus === "denied"
                   ? "denied"
                   : "unavailable",
-            alternativeArrangementRequested: alternativeArrangement,
           }),
         }).catch(() => {});
       } catch (err) {
@@ -291,7 +289,15 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
         setStartingQuiz(false);
       }
     },
-    [topicId, selectedQuestionCount, topicInfo?.securityConfig, applyLoadedSession]
+    [
+      topicId,
+      selectedQuestionCount,
+      topicInfo?.securityConfig,
+      applyLoadedSession,
+      securityAcknowledged,
+      cameraPermStatus,
+      micPermStatus,
+    ]
   );
 
   useEffect(() => {
@@ -666,7 +672,7 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
   });
 
   const { cameraLimitation, audioLimitation } = useProctoringMonitor({
-    enabled: isActiveQuiz && !alternativeArrangement,
+    enabled: isActiveQuiz,
     attemptId: session?.attemptId ?? null,
     assessmentId: topicId,
     sessionId: session?.sessionId ?? null,
@@ -956,20 +962,6 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
                         </Badge>
                       )}
                     </div>
-                    {!cfg.requireCameraPermission && !cfg.requireMicrophonePermission && (
-                      <label className="flex items-start gap-2 pt-1 cursor-pointer select-none text-[11px] text-muted-foreground">
-                        <input
-                          type="checkbox"
-                          checked={alternativeArrangement}
-                          onChange={(e) => setAlternativeArrangement(e.target.checked)}
-                          className="mt-0.5 h-3.5 w-3.5 rounded border-border"
-                        />
-                        <span>
-                          I cannot use camera/microphone on this device and request standard
-                          alternative monitoring.
-                        </span>
-                      </label>
-                    )}
                   </div>
                 )}
 
@@ -1302,7 +1294,7 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
           <div className="rounded-lg border border-border bg-secondary px-3 py-1.5 text-xs sm:text-sm font-semibold tabular-nums text-foreground">
             {session.answeredCount} / {session.totalQuestions} saved
           </div>
-          {proctoringStream && !alternativeArrangement && (
+          {proctoringStream && (
             <Badge
               variant={cameraLimitation || audioLimitation ? "warning" : "secondary"}
               className="hidden md:inline-flex text-[11px]"
