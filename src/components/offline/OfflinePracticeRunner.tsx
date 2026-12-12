@@ -33,6 +33,7 @@ import {
   savePracticeSession,
 } from "@/lib/offline/db";
 import { flushSyncQueue } from "@/lib/offline/sync-engine";
+import { gradeQuestionsLocally } from "@/lib/offline/local-grader";
 import { requestSwBackgroundSync } from "@/lib/pwa/sw-bridge";
 import { formatPercent } from "@/lib/utils/format";
 import type { SanitizedQuestionDTO, SubmittedAnswerPayload } from "@/types/domain";
@@ -295,6 +296,8 @@ export function OfflinePracticeRunner() {
       return;
     }
 
+    const provisionalSummary = await gradeQuestionsLocally(activeQuestions, updated.answers);
+
     const completedAt = new Date().toISOString();
     const operationId = crypto.randomUUID();
 
@@ -304,6 +307,7 @@ export function OfflinePracticeRunner() {
       completedAt,
       updatedAt: completedAt,
       syncStatus: "pending_sync",
+      provisionalSummary,
     };
 
     await savePracticeSession(completedSession);
@@ -344,7 +348,7 @@ export function OfflinePracticeRunner() {
     } else {
       void requestSwBackgroundSync();
       setSyncNotice(
-        "Practice saved locally on your device. It will be synchronized and graded by the server automatically when you reconnect."
+        `Provisional Offline Score: ${formatPercent(provisionalSummary.scorePercentage)} (${provisionalSummary.correctCount}/${provisionalSummary.totalQuestions} correct). Saved locally and queued for server verification when you reconnect.`
       );
     }
 
@@ -572,6 +576,8 @@ export function OfflinePracticeRunner() {
                       ? "In progress (local)"
                       : sess.syncStatus === "synced" && sess.serverSummary
                       ? `Synced • Server score: ${formatPercent(sess.serverSummary.scorePercentage)}`
+                      : sess.provisionalSummary
+                      ? `Provisional Offline Score: ${formatPercent(sess.provisionalSummary.scorePercentage)} (${sess.provisionalSummary.correctCount}/${sess.provisionalSummary.totalQuestions}) • Pending sync`
                       : "Completed offline • Pending server sync"}
                   </p>
                 </div>

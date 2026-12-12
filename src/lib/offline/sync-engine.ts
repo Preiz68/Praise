@@ -430,6 +430,13 @@ export async function synchronizeQuestionBank(params: {
               maxLength: q.max_length,
               allocatedSeconds: q.allocated_seconds,
               essayConstraints: q.essay_constraints,
+              offlineCheck: q.offline_check
+                ? {
+                    salt: q.offline_check.salt,
+                    digests: q.offline_check.digests,
+                    caseSensitive: q.offline_check.case_sensitive,
+                  }
+                : undefined,
               version: chunk.version,
               isWithdrawn: false,
             });

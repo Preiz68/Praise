@@ -82,6 +82,11 @@ export interface OfflineQuestionRecord {
     min_words: number | null;
     max_words: number | null;
   };
+  offlineCheck?: {
+    salt: string;
+    digests: string[];
+    caseSensitive?: boolean;
+  };
   version: number;
   isWithdrawn: boolean;
 }
@@ -114,6 +119,11 @@ export interface OfflinePracticeSessionRecord {
   completedAt: string | null;
   syncStatus: "local_only" | "pending_sync" | "synced" | "sync_error";
   syncError?: string | null;
+  provisionalSummary?: {
+    correctCount: number;
+    totalQuestions: number;
+    scorePercentage: number;
+  } | null;
   serverSummary?: {
     attemptId: string;
     correctCount: number;

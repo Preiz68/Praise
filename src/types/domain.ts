@@ -54,6 +54,11 @@ export interface SanitizedQuestionDTO {
     min_words: number | null;
     max_words: number | null;
   };
+  offline_check?: {
+    salt: string;
+    digests: string[];
+    case_sensitive?: boolean;
+  };
 }
 
 export interface SubmittedAnswerPayload {

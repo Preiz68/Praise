@@ -227,6 +227,66 @@ export async function getStudentSyncManifest(studentId: string): Promise<SyncMan
   };
 }
 
+function sha256HexServer(input: string): string {
+  return crypto.createHash("sha256").update(input).digest("hex");
+}
+
+async function attachOfflineAnswerDigests(
+  questions: SanitizedQuestionDTO[],
+  kind: QuestionSetKind,
+  setId: string
+): Promise<SanitizedQuestionDTO[]> {
+  if (questions.length === 0) return questions;
+  const db = getAdminDb();
+  const qIds = questions.map((q) => q.id);
+  const collectionName = kind === "practice" ? "practice_accepted_answers" : "accepted_answers";
+  const fkField = kind === "practice" ? "practice_question_id" : "question_id";
+
+  const recordsByQ = new Map<string, AcceptedAnswerRecord[]>();
+  for (const chunk of chunkArray(qIds, 30)) {
+    const snap = await db.collection(collectionName).where(fkField, "in", chunk).get();
+    for (const d of snap.docs) {
+      const qid = String(d.data()[fkField] ?? "");
+      const list = recordsByQ.get(qid) ?? [];
+      list.push(mapAcceptedAnswerDoc(d.id, d.data()));
+      recordsByQ.set(qid, list);
+    }
+  }
+
+  return questions.map((q) => {
+    const records = recordsByQ.get(q.id) ?? [];
+    if (records.length === 0) return q;
+    const salt = `${setId}:${q.id}`;
+    const digests: string[] = [];
+    let caseSensitive = false;
+
+    for (const rec of records) {
+      if (rec.case_sensitive) caseSensitive = true;
+      if (rec.correct_option_id) {
+        digests.push(sha256HexServer(`${salt}:${rec.correct_option_id}`));
+      }
+      if (rec.answer_text) {
+        const collapsed = rec.answer_text.normalize("NFC").trim().replace(/\s+/g, " ");
+        const norm = rec.case_sensitive ? collapsed : collapsed.toLowerCase();
+        digests.push(sha256HexServer(`${salt}:${norm}`));
+      }
+      if (rec.numeric_value !== null && rec.numeric_value !== undefined) {
+        digests.push(sha256HexServer(`${salt}:${String(rec.numeric_value).trim()}`));
+      }
+    }
+
+    if (digests.length === 0) return q;
+    return {
+      ...q,
+      offline_check: {
+        salt,
+        digests,
+        ...(caseSensitive ? { case_sensitive: true } : {}),
+      },
+    };
+  });
+}
+
 export async function getSyncSetChunk(params: {
   kind: QuestionSetKind;
   setId: string;
@@ -271,7 +331,11 @@ export async function getSyncSetChunk(params: {
       .map((d) => d.id);
 
     const slice = orderedIds.slice(cursor, cursor + limit);
-    const questions = await fetchSanitizedPracticeQuestions(slice);
+    const rawQuestions = await fetchSanitizedPracticeQuestions(slice);
+    const questions =
+      offlinePolicy === "practice_only"
+        ? await attachOfflineAnswerDigests(rawQuestions, "practice", setId)
+        : rawQuestions;
     const version = Number(setData.version ?? 1);
     const updatedAt = String(setData.updated_at ?? setData.created_at ?? "");
     const contentChecksum =
@@ -322,7 +386,11 @@ export async function getSyncSetChunk(params: {
     .map((d) => d.id);
 
   const slice = orderedIds.slice(cursor, cursor + limit);
-  const questions = await fetchSanitizedQuestionsByIds(slice);
+  const rawQuestions = await fetchSanitizedQuestionsByIds(slice);
+  const questions =
+    offlinePolicy === "practice_only"
+      ? await attachOfflineAnswerDigests(rawQuestions, "curriculum", setId)
+      : rawQuestions;
   const version = Number(setData.version ?? 1);
   const updatedAt = String(setData.updated_at ?? setData.created_at ?? "");
   const contentChecksum =

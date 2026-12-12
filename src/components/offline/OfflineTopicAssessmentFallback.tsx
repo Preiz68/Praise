@@ -31,6 +31,8 @@ import {
   savePracticeSession,
 } from "@/lib/offline/db";
 import { requestSwBackgroundSync } from "@/lib/pwa/sw-bridge";
+import { gradeQuestionsLocally } from "@/lib/offline/local-grader";
+import { formatPercent } from "@/lib/utils/format";
 import type { SanitizedQuestionDTO, SubmittedAnswerPayload } from "@/types/domain";
 import type {
   OfflinePracticeSessionRecord,
@@ -69,6 +71,7 @@ export function OfflineTopicAssessmentFallback({ topicId }: { topicId: string })
   const [resumableSession, setResumableSession] = useState<OfflinePracticeSessionRecord | null>(
     null
   );
+  const [pastSessions, setPastSessions] = useState<OfflinePracticeSessionRecord[]>([]);
   const [activeSession, setActiveSession] = useState<OfflinePracticeSessionRecord | null>(null);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -135,9 +138,13 @@ export function OfflineTopicAssessmentFallback({ topicId }: { topicId: string })
           if (!cancelled) setQuestions(qs);
         }
 
-        const inProgress =
-          sessions.find((s) => s.topicId === topicId && s.status === "in_progress") ?? null;
-        if (!cancelled) setResumableSession(inProgress);
+        const topicSessions = sessions.filter((s) => s.topicId === topicId);
+        const inProgress = topicSessions.find((s) => s.status === "in_progress") ?? null;
+        const completed = topicSessions.filter((s) => s.status === "completed");
+        if (!cancelled) {
+          setResumableSession(inProgress);
+          setPastSessions(completed);
+        }
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -262,6 +269,8 @@ export function OfflineTopicAssessmentFallback({ topicId }: { topicId: string })
       return;
     }
 
+    const provisionalSummary = await gradeQuestionsLocally(questions, updated.answers);
+
     const completedAt = new Date().toISOString();
     const completedSession: OfflinePracticeSessionRecord = {
       ...updated,
@@ -269,6 +278,7 @@ export function OfflineTopicAssessmentFallback({ topicId }: { topicId: string })
       completedAt,
       updatedAt: completedAt,
       syncStatus: "pending_sync",
+      provisionalSummary,
     };
     await savePracticeSession(completedSession);
     await enqueueSyncOperation({
@@ -294,8 +304,9 @@ export function OfflineTopicAssessmentFallback({ topicId }: { topicId: string })
     void requestSwBackgroundSync();
     setActiveSession(null);
     setResumableSession(null);
+    setPastSessions((prev) => [completedSession, ...prev]);
     setCompletedNotice(
-      "Saved locally! Your answers are queued and will be graded by the server automatically once you reconnect."
+      `Provisional Offline Score: ${formatPercent(provisionalSummary.scorePercentage)} (${provisionalSummary.correctCount}/${provisionalSummary.totalQuestions} correct). Saved locally and queued for final server verification when you reconnect.`
     );
   }
 
@@ -433,6 +444,43 @@ export function OfflineTopicAssessmentFallback({ topicId }: { topicId: string })
           )}
         </CardContent>
       </Card>
+
+      {pastSessions.length > 0 && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Offline Topic Results</CardTitle>
+            <CardDescription>
+              Results are graded by the server as soon as your device reconnects.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-2.5">
+            {pastSessions.slice(0, 5).map((sess) => (
+              <div
+                key={sess.sessionId}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/80 p-3 text-sm"
+              >
+                <div className="min-w-0">
+                  <p className="font-medium text-foreground truncate">{sess.title}</p>
+                  <p className="text-xs text-muted-foreground">
+                    {sess.syncStatus === "synced" && sess.serverSummary
+                      ? `Verified Score: ${formatPercent(sess.serverSummary.scorePercentage)} (${sess.serverSummary.correctCount}/${sess.serverSummary.totalQuestions} correct)`
+                      : sess.provisionalSummary
+                        ? `Provisional Offline Score: ${formatPercent(sess.provisionalSummary.scorePercentage)} (${sess.provisionalSummary.correctCount}/${sess.provisionalSummary.totalQuestions} correct) • Pending server verification`
+                        : `${Object.keys(sess.answers).length}/${sess.questionIds.length} answered • Waiting for internet to grade`}
+                  </p>
+                </div>
+                <Badge variant={sess.syncStatus === "synced" ? "success" : "warning"}>
+                  {sess.syncStatus === "synced"
+                    ? "Verified"
+                    : sess.provisionalSummary
+                      ? "Provisional"
+                      : "Pending Grading"}
+                </Badge>
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      )}
     </div>
   );
 }
