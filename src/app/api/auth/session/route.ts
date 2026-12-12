@@ -88,7 +88,13 @@ export const POST = createPublicRoute(
       if (isDomainError(err)) {
         throw err;
       }
-      logger.warn("Session cookie establishment failed", { requestId }, err);
+      const code = (err as { code?: string } | null)?.code;
+      logger.warn("Session cookie establishment failed", { requestId, code }, err);
+      if (code === "auth/id-token-expired") {
+        throw Errors.unauthorized(
+          "Authentication token expired or server clock is out of sync. Please ensure your device/server date & time are synced and retry."
+        );
+      }
       throw Errors.unauthorized("Invalid or expired authentication credentials.");
     }
   }
