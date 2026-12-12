@@ -55,7 +55,18 @@ import {
 import { useQuestionAnswerState } from "@/hooks/useQuestionAnswerState";
 import { useProctoringMonitor } from "@/hooks/useProctoringMonitor";
 import { useOnlineStatus } from "@/hooks/useOnlineStatus";
-import { OfflineTopicAssessmentFallback } from "@/components/offline/OfflineTopicAssessmentFallback";
+import { useAppUser } from "@/components/providers/UserContext";
+import {
+  enqueueSyncOperation,
+  getUserQuestionsForSet,
+  getUserQuestionSets,
+  getUserSubjects,
+  getUserTopics,
+} from "@/lib/offline/db";
+import { gradeSingleQuestionLocally } from "@/lib/offline/local-grader";
+import { requestSwBackgroundSync } from "@/lib/pwa/sw-bridge";
+import { shuffleArray } from "@/lib/utils/shuffle";
+import type { OfflineQuestionRecord } from "@/types/offline";
 import { apiFetch } from "@/lib/http/client";
 import { cn } from "@/lib/utils/cn";
 import { formatDuration, formatPercent } from "@/lib/utils/format";
@@ -121,6 +132,8 @@ const SESSION_KEY_PREFIX = "praevail_assess_session_";
 
 export function AssessmentRunner({ topicId }: { topicId: string }) {
   const router = useRouter();
+  const user = useAppUser();
+  const userId = user?.userId ?? "";
   const { isOffline: isDeviceOffline } = useOnlineStatus();
   const [session, setSession] = useState<InitialSession | null>(null);
   const [topicInfo, setTopicInfo] = useState<TopicEntryInfo | null>(null);
@@ -168,6 +181,9 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
   const expireTriggeredRef = useRef<boolean>(false);
   const questionStartRef = useRef<number>(0);
   const idempotencyKeyRef = useRef<string>("");
+  const offlineQuestionsRef = useRef<Map<string, OfflineQuestionRecord>>(new Map());
+  const offlineCorrectIdsRef = useRef<Set<string>>(new Set());
+  const offlineStartedAtRef = useRef<string>("");
 
   const applyLoadedSession = useCallback(
     (data: InitialSession) => {
@@ -238,9 +254,71 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
 
   const startSession = useCallback(
     async (count?: number) => {
+      const maxAvailable = topicInfo?.availableQuestionsCount ?? 100;
+      const minAllowed = isDeviceOffline ? Math.max(1, Math.min(30, maxAvailable)) : 30;
       const targetCount = Math.trunc(count ?? selectedQuestionCount);
-      if (!Number.isFinite(targetCount) || targetCount < 30 || targetCount > 100) {
-        setLoadError("Please select between 30 and 100 questions.");
+      if (!Number.isFinite(targetCount) || targetCount < minAllowed || targetCount > 100) {
+        setLoadError(`Please select between ${minAllowed} and 100 questions.`);
+        return;
+      }
+
+      if (isDeviceOffline || (typeof navigator !== "undefined" && !navigator.onLine)) {
+        const allOffline = Array.from(offlineQuestionsRef.current.values());
+        if (allOffline.length === 0 || !topicInfo) {
+          setLoadError("No downloaded questions available for this topic offline.");
+          return;
+        }
+        setStartingQuiz(true);
+        setLoadError(null);
+        setLastFeedback(null);
+        offlineCorrectIdsRef.current = new Set();
+        const attemptId = `offline_${crypto.randomUUID()}`;
+        const chosen = shuffleArray(allOffline).slice(0, Math.min(targetCount, allOffline.length));
+        const dtos: SanitizedQuestionDTO[] = chosen.map((q, idx) => ({
+          id: q.id,
+          question_type: q.questionType,
+          prompt_markdown: q.promptMarkdown,
+          difficulty: q.difficulty,
+          display_order: idx + 1,
+          marks: q.marks,
+          options: q.options,
+          images: q.images,
+          requires_unit: q.requiresUnit,
+          max_length: q.maxLength,
+          allocated_seconds: q.allocatedSeconds,
+          essay_constraints: q.essayConstraints,
+        }));
+        const totalAllocatedSeconds = dtos.reduce(
+          (sum, q) => sum + (q.allocated_seconds ?? 60),
+          0
+        );
+        const now = new Date();
+        offlineStartedAtRef.current = now.toISOString();
+        applyLoadedSession({
+          attemptId,
+          resumed: false,
+          status: "in_progress",
+          attemptNumber: 1,
+          totalAllocatedSeconds,
+          deadlineAt: new Date(now.getTime() + totalAllocatedSeconds * 1000).toISOString(),
+          serverNow: now.toISOString(),
+          totalQuestions: dtos.length,
+          answeredCount: 0,
+          correctCount: 0,
+          incorrectCount: 0,
+          scorePercentage: 0,
+          activeDurationSeconds: 0,
+          topic: {
+            id: topicInfo.id,
+            title: topicInfo.title,
+            subjectId: topicInfo.subjectId,
+            masteryThreshold: topicInfo.masteryThreshold,
+            subjectTitle: topicInfo.subjectTitle,
+          },
+          questions: dtos,
+          responses: [],
+        });
+        setStartingQuiz(false);
         return;
       }
       const cfg = topicInfo?.securityConfig ?? DEFAULT_ASSESSMENT_SECURITY_CONFIG;
@@ -306,9 +384,88 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
   useEffect(() => {
     let active = true;
     if (typeof navigator !== "undefined" && !navigator.onLine) {
-      Promise.resolve().then(() => {
-        if (active) setLoading(false);
-      });
+      if (!userId) {
+        Promise.resolve().then(() => {
+          if (active) {
+            setLoadError("Sign in while online first to access downloaded questions offline.");
+            setLoading(false);
+          }
+        });
+        return () => {
+          active = false;
+        };
+      }
+
+      Promise.all([
+        getUserTopics(userId),
+        getUserSubjects(userId),
+        getUserQuestionSets(userId),
+      ])
+        .then(async ([topics, subjects, sets]) => {
+          if (!active) return;
+          const foundTopic = topics.find((t) => t.id === topicId);
+          if (!foundTopic) {
+            setLoadError(
+              "This topic has not been downloaded yet. Connect to the internet and synchronize to access it offline."
+            );
+            return;
+          }
+          const foundSubject = subjects.find((s) => s.id === foundTopic.subjectId);
+          const matchingSet =
+            sets.find(
+              (s) =>
+                s.topicId === topicId &&
+                s.kind === "curriculum" &&
+                !s.isWithdrawn &&
+                s.offlinePolicy !== "disabled"
+            ) ??
+            sets.find(
+              (s) => s.topicId === topicId && !s.isWithdrawn && s.offlinePolicy !== "disabled"
+            );
+
+          if (!matchingSet) {
+            setLoadError(
+              "This topic's questions have not been downloaded yet, or offline access was disabled for an admin-organized quiz."
+            );
+            return;
+          }
+
+          const qs = await getUserQuestionsForSet(userId, matchingSet.kind, matchingSet.id);
+          if (!active) return;
+          if (qs.length === 0) {
+            setLoadError(
+              "No downloaded questions found for this topic. Connect to the internet and synchronize."
+            );
+            return;
+          }
+
+          offlineQuestionsRef.current = new Map(qs.map((q) => [q.id, q]));
+          if (qs.length < 30) {
+            setSelectedQuestionCount(qs.length);
+          }
+          setTopicInfo({
+            id: foundTopic.id,
+            title: foundTopic.title,
+            subjectId: foundSubject?.id ?? matchingSet.subjectId,
+            subjectTitle: foundSubject?.title ?? "Subject",
+            masteryThreshold: foundTopic.masteryThreshold,
+            availableQuestionsCount: qs.length,
+            securityConfig: {
+              ...DEFAULT_ASSESSMENT_SECURITY_CONFIG,
+              cameraMonitoringEnabled: false,
+              audioMonitoringEnabled: false,
+              requireCameraPermission: false,
+              requireMicrophonePermission: false,
+            },
+          });
+        })
+        .catch(() => {
+          if (active) setLoadError("Unable to load downloaded topic questions.");
+        })
+        .finally(() => {
+          if (active) setLoading(false);
+        });
+
       return () => {
         active = false;
       };
@@ -374,7 +531,7 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
   );
 
   useActiveHeartbeat({
-    enabled: isActiveQuiz,
+    enabled: isActiveQuiz && !session?.attemptId.startsWith("offline_"),
     subjectId: session?.topic?.subjectId ?? null,
     topicId,
     attemptId: session?.attemptId ?? null,
@@ -507,19 +664,93 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
     const timeSpentSeconds = Math.max(1, Math.round((Date.now() - questionStartRef.current) / 1000));
 
     try {
-      const result = await apiFetch<AnswerVerificationResult>(
-        `/api/assessments/${session.attemptId}/submit`,
-        {
-          method: "POST",
-          body: JSON.stringify({
-            questionId: currentQuestion.id,
-            idempotencyKey: idempotencyKeyRef.current,
-            ...(session.sessionId ? { sessionId: session.sessionId } : {}),
-            timeSpentSeconds,
-            answer: payload,
-          }),
+      let result: AnswerVerificationResult;
+      if (session.attemptId.startsWith("offline_")) {
+        const offlineQ = offlineQuestionsRef.current.get(currentQuestion.id);
+        const isCorrect = offlineQ ? await gradeSingleQuestionLocally(offlineQ, payload) : false;
+        if (isCorrect) {
+          offlineCorrectIdsRef.current.add(currentQuestion.id);
+        } else {
+          offlineCorrectIdsRef.current.delete(currentQuestion.id);
         }
-      );
+
+        const nextAnsweredCount = wasAlreadyAnswered
+          ? answeredQuestionIds.size
+          : answeredQuestionIds.size + 1;
+        const totalQuestions = session.questions.length;
+        const correctCount = offlineCorrectIdsRef.current.size;
+        const incorrectCount = Math.max(0, nextAnsweredCount - correctCount);
+        const scorePercentage =
+          totalQuestions > 0 ? Math.round((correctCount / totalQuestions) * 10000) / 100 : 0;
+        const completed = nextAnsweredCount >= totalQuestions;
+        const nextChangeCount = wasAlreadyAnswered ? currentChangeCount + 1 : currentChangeCount;
+
+        if (completed && userId && session.topic) {
+          const allAnswers = session.questions
+            .map((q) => {
+              const ans =
+                q.id === currentQuestion.id
+                  ? payload
+                  : answerMetaByQuestionId[q.id]?.submittedAnswer;
+              const oq = offlineQuestionsRef.current.get(q.id);
+              return ans && oq ? { questionId: q.id, kind: oq.kind, answer: ans } : null;
+            })
+            .filter(Boolean);
+          if (allAnswers.length > 0) {
+            await enqueueSyncOperation({
+              operationId: crypto.randomUUID(),
+              userId,
+              type: "practice_completion",
+              payload: {
+                sessionId: session.attemptId,
+                subjectId: session.topic.subjectId,
+                topicId: session.topic.id,
+                startedAt: offlineStartedAtRef.current || new Date().toISOString(),
+                completedAt: new Date().toISOString(),
+                answers: allAnswers,
+              },
+              createdAt: new Date().toISOString(),
+              attempts: 0,
+              lastAttemptAt: null,
+              nextRetryAt: null,
+              status: "pending",
+              lastError: null,
+            });
+            void requestSwBackgroundSync();
+          }
+        }
+
+        result = {
+          alreadyRecorded: false,
+          isCorrect,
+          attemptStatus: completed ? "completed" : "in_progress",
+          answeredCount: nextAnsweredCount,
+          totalQuestions,
+          correctCount,
+          incorrectCount,
+          scorePercentage,
+          isQualified: scorePercentage >= (session.topic?.masteryThreshold ?? 90),
+          completed,
+          unlockedNextTopicId: null,
+          activeDurationSeconds: elapsedSeconds,
+          changeCount: nextChangeCount,
+          remainingChanges: Math.max(0, MAX_ANSWER_CHANGES - nextChangeCount),
+        };
+      } else {
+        result = await apiFetch<AnswerVerificationResult>(
+          `/api/assessments/${session.attemptId}/submit`,
+          {
+            method: "POST",
+            body: JSON.stringify({
+              questionId: currentQuestion.id,
+              idempotencyKey: idempotencyKeyRef.current,
+              ...(session.sessionId ? { sessionId: session.sessionId } : {}),
+              timeSpentSeconds,
+              answer: payload,
+            }),
+          }
+        );
+      }
 
       const nextChangeCount =
         result.changeCount ?? (wasAlreadyAnswered && !result.alreadyRecorded ? currentChangeCount + 1 : currentChangeCount);
@@ -618,6 +849,76 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
 
   const finalizeAttempt = useCallback(async () => {
     if (!session) return null;
+    if (session.attemptId.startsWith("offline_")) {
+      const totalQuestions = session.questions.length;
+      const answeredCount = answeredQuestionIds.size;
+      const correctCount = offlineCorrectIdsRef.current.size;
+      const incorrectCount = Math.max(0, totalQuestions - correctCount);
+      const scorePercentage =
+        totalQuestions > 0 ? Math.round((correctCount / totalQuestions) * 10000) / 100 : 0;
+
+      if (userId && session.topic) {
+        const allAnswers = session.questions
+          .map((q) => {
+            const ans = answerMetaByQuestionId[q.id]?.submittedAnswer;
+            const oq = offlineQuestionsRef.current.get(q.id);
+            return ans && oq ? { questionId: q.id, kind: oq.kind, answer: ans } : null;
+          })
+          .filter(Boolean);
+        if (allAnswers.length > 0) {
+          await enqueueSyncOperation({
+            operationId: crypto.randomUUID(),
+            userId,
+            type: "practice_completion",
+            payload: {
+              sessionId: session.attemptId,
+              subjectId: session.topic.subjectId,
+              topicId: session.topic.id,
+              startedAt: offlineStartedAtRef.current || new Date().toISOString(),
+              completedAt: new Date().toISOString(),
+              answers: allAnswers,
+            },
+            createdAt: new Date().toISOString(),
+            attempts: 0,
+            lastAttemptAt: null,
+            nextRetryAt: null,
+            status: "pending",
+            lastError: null,
+          });
+          void requestSwBackgroundSync();
+        }
+      }
+
+      const res: AnswerVerificationResult = {
+        alreadyRecorded: false,
+        isCorrect: false,
+        attemptStatus: "completed",
+        answeredCount,
+        totalQuestions,
+        correctCount,
+        incorrectCount,
+        scorePercentage,
+        isQualified: scorePercentage >= (session.topic?.masteryThreshold ?? 90),
+        completed: true,
+        unlockedNextTopicId: null,
+        activeDurationSeconds: elapsedSeconds,
+      };
+      setSession((prev) =>
+        prev
+          ? {
+              ...prev,
+              status: "completed",
+              answeredCount: res.answeredCount,
+              correctCount: res.correctCount,
+              incorrectCount: res.incorrectCount,
+              scorePercentage: res.scorePercentage,
+            }
+          : null
+      );
+      setLastFeedback(res);
+      return res;
+    }
+
     const res = await apiFetch<AnswerVerificationResult>(
       `/api/assessments/${session.attemptId}/finish`,
       { method: "POST" }
@@ -684,7 +985,7 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
   });
 
   const { cameraLimitation, audioLimitation } = useProctoringMonitor({
-    enabled: isActiveQuiz,
+    enabled: isActiveQuiz && !session?.attemptId.startsWith("offline_"),
     attemptId: session?.attemptId ?? null,
     assessmentId: topicId,
     sessionId: session?.sessionId ?? null,
@@ -850,10 +1151,6 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
     );
   }
 
-  if (isDeviceOffline && !session) {
-    return <OfflineTopicAssessmentFallback topicId={topicId} />;
-  }
-
   if (!session && topicInfo) {
     const cfg = topicInfo.securityConfig ?? DEFAULT_ASSESSMENT_SECURITY_CONFIG;
     return (
@@ -894,7 +1191,7 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
                   <input
                     id="assess-question-count"
                     type="number"
-                    min={30}
+                    min={isDeviceOffline ? Math.max(1, Math.min(30, topicInfo.availableQuestionsCount)) : 30}
                     max={100}
                     step={1}
                     className="h-10 w-28 rounded-lg border border-input bg-card px-3 text-sm tabular-nums"

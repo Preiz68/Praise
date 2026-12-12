@@ -25,6 +25,28 @@ export interface LocalGradingResult {
   scorePercentage: number;
 }
 
+export async function gradeSingleQuestionLocally(
+  q: OfflineQuestionRecord,
+  ans: SubmittedAnswerPayload
+): Promise<boolean> {
+  const check = q.offlineCheck;
+  if (!check || check.digests.length === 0) return false;
+
+  let candidate = "";
+  if (ans.questionType === "mcq" && ans.selectedOptionId) {
+    candidate = ans.selectedOptionId;
+  } else if (ans.questionType === "short_answer" && ans.textAnswer) {
+    candidate = normalizeTextForHash(ans.textAnswer, Boolean(check.caseSensitive));
+  } else if (ans.questionType === "numerical" && ans.numericValue) {
+    candidate = ans.numericValue.trim();
+  }
+
+  if (!candidate) return false;
+
+  const hash = await sha256Hex(`${check.salt}:${candidate}`);
+  return Boolean(hash && check.digests.includes(hash));
+}
+
 /**
  * Computes a provisional offline score using salted SHA-256 answer digests.
  * Official scores, mastery unlocks, and rankings remain strictly server-authoritative.
@@ -37,22 +59,8 @@ export async function gradeQuestionsLocally(
 
   for (const q of questions) {
     const ans = answers[q.id];
-    const check = q.offlineCheck;
-    if (!ans || !check || check.digests.length === 0) continue;
-
-    let candidate = "";
-    if (ans.questionType === "mcq" && ans.selectedOptionId) {
-      candidate = ans.selectedOptionId;
-    } else if (ans.questionType === "short_answer" && ans.textAnswer) {
-      candidate = normalizeTextForHash(ans.textAnswer, Boolean(check.caseSensitive));
-    } else if (ans.questionType === "numerical" && ans.numericValue) {
-      candidate = ans.numericValue.trim();
-    }
-
-    if (!candidate) continue;
-
-    const hash = await sha256Hex(`${check.salt}:${candidate}`);
-    if (hash && check.digests.includes(hash)) {
+    if (!ans) continue;
+    if (await gradeSingleQuestionLocally(q, ans)) {
       correctCount += 1;
     }
   }
