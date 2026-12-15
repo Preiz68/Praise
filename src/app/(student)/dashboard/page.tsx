@@ -20,10 +20,54 @@ export default async function StudentDashboardPage() {
   const auth = await requireActiveUser();
   if (auth.errorResponse) return null;
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const [dashRes, arenaRes] = await Promise.all([
-    serverApiFetch<any>("/api/student/dashboard"),
-    serverApiFetch<any>("/api/arena/overview"),
+    serverApiFetch<{
+      overview: {
+        totalQuestionsAttempted: number;
+        totalCorrect: number;
+        totalIncorrect: number;
+        overallAverage: number;
+        totalCompletedAttempts: number;
+        subjectsCount: number;
+        totalTopics: number;
+        completedTopics: number;
+        masteredTopics: number;
+        currentStreakDays: number;
+        totalStudySeconds: number;
+      };
+      recentAttempts: Array<{
+        id: string;
+        subjectTitle: string;
+        topicTitle: string;
+        attemptNumber: number;
+        scorePercentage: number;
+        isQualified: boolean;
+        completedAt: string;
+      }>;
+      recentUnlocks: Array<{
+        id: string;
+        topicTitle: string;
+        subjectTitle: string;
+        unlockSource: string;
+        unlockedAt: string;
+      }>;
+      subjects: Parameters<typeof resolveContinueLearningTarget>[0];
+    }>("/api/student/dashboard"),
+    serverApiFetch<{
+      profile?: {
+        globalRating?: number;
+        globalProvisional?: boolean;
+        totalBattles?: number;
+        wins?: number;
+        losses?: number;
+        draws?: number;
+        currentWinStreak?: number;
+        bestWinStreak?: number;
+        avgAccuracy?: number;
+        avgResponseTimeMs?: number;
+      };
+      activeBattles?: Array<{ id: string }>;
+    }>("/api/arena/overview"),
   ]);
 
   const data = dashRes ?? {

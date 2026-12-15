@@ -671,9 +671,7 @@ export default function AdminQuestionBankStudioPage() {
                       )}
                     </div>
                     <div className="text-sm text-foreground">
-                      <MathText text={q.prompt_markdown} />{" "}
-                      "napi_7ofq0qxr62wc6yobt53mryqtxqyz78h8dd7cs0a5z8hg0b65f28qwuyfozjc4cdl"
-                      | neon profile create DEFAULT --api-key -
+                      <MathText text={q.prompt_markdown} />
                     </div>
                   </div>
                 </div>
