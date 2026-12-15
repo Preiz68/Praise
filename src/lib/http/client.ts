@@ -59,7 +59,7 @@ export async function apiFetch<T>(input: string, init?: RequestInit): Promise<T>
       const reason = code === "ACCOUNT_INACTIVE" ? "account_inactive" : "session_expired";
       const next = `${window.location.pathname}${window.location.search}`;
       window.location.assign(
-        `/api/auth/logout?reason=${encodeURIComponent(reason)}&next=${encodeURIComponent(next)}`
+        `/login?error=${encodeURIComponent(reason)}&next=${encodeURIComponent(next)}`
       );
     }
 

@@ -1,0 +1,1382 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ============================================================================
+// ENUMS
+// ============================================================================
+
+enum UserRole {
+  student
+  admin
+}
+
+enum QuestionType {
+  mcq
+  multiple_select
+  short_answer
+  numerical
+  essay
+}
+
+enum QuestionDifficulty {
+  easy
+  medium
+  hard
+  very_hard
+}
+
+enum QuestionStatus {
+  draft
+  needs_review
+  published
+  archived
+}
+
+enum ToleranceType {
+  absolute
+  percentage
+}
+
+enum OfflineAvailabilityPolicy {
+  disabled
+  practice_only
+  offline_assessment
+}
+
+enum AttemptKind {
+  topic_assessment
+  quiz_batch
+}
+
+enum AttemptStatus {
+  in_progress
+  completed
+  abandoned
+  terminated
+  expired
+}
+
+enum ConcernLevel {
+  NORMAL
+  LOW
+  MODERATE
+  HIGH
+  VERY_HIGH
+  INSUFFICIENT_EVIDENCE
+}
+
+enum IntegrityReviewStatus {
+  PENDING_INTEGRITY_REVIEW
+  APPROVED
+  INVALIDATED
+  INCONCLUSIVE
+}
+
+enum QuizBatchCategory {
+  normal_quiz
+  official_exam
+}
+
+enum QuizBatchStatus {
+  DRAFT
+  SCHEDULED
+  AVAILABLE
+  IN_PROGRESS
+  COMPLETED
+  CLOSED
+  CANCELLED
+  ARCHIVED
+}
+
+enum MonitoringMode {
+  DISABLED
+  CAMERA_REQUIRED
+  CAMERA_AND_MICROPHONE_REQUIRED
+}
+
+enum ResultReleasePolicy {
+  immediate
+  after_review
+}
+
+enum QualifyingAttemptPolicy {
+  latest
+  best
+  first
+}
+
+enum RankingContributionCategory {
+  daily
+  structured_assessment
+  quiz_batch
+}
+
+enum RankingContributionStatus {
+  ACTIVE
+  REVOKED
+}
+
+enum BattleMode {
+  direct
+  open_lobby
+  matchmaking
+}
+
+enum BattleStatus {
+  pending_invite
+  lobby
+  countdown
+  active
+  completed
+  declined
+  expired_void
+  cancelled_by_admin
+}
+
+enum RatingScopeType {
+  global
+  subject
+  topic
+}
+
+// ============================================================================
+// AUTHENTICATION & USERS (Better Auth + Profiles + Settings + Audit)
+// ============================================================================
+
+model User {
+  id            String   @id @default(uuid())
+  name          String
+  email         String   @unique
+  emailVerified Boolean  @default(false)
+  image         String?
+  role          UserRole @default(student)
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  sessions Session[]
+  accounts Account[]
+  profile  UserProfile?
+
+  assessmentAttempts       AssessmentAttempt[]
+  practiceAttempts         PracticeAttempt[]
+  topicProgress            StudentTopicProgress[]
+  subjectProgress          StudentSubjectProgress[]
+  permanentTopicUnlocks    PermanentTopicUnlock[]
+  permanentTopicMasteries  PermanentTopicMastery[]
+  topicLocks               StudentTopicLock[]
+  activeAssessmentLock     StudentActiveAssessmentLock?
+  activitySessions         ActivitySession[]
+  rankingContributions     RankingContribution[]
+  studentNotifications     StudentNotification[]
+  quizEligibleEntries      QuizEligibleStudent[]
+  integrityReviews         AssessmentIntegrityReview[] @relation("StudentReviews")
+  resolvedIntegrityReviews AssessmentIntegrityReview[] @relation("AdminResolvedReviews")
+  adminAuditLogs           AdminAuditLog[]
+  competitiveProfile       CompetitiveProfile?
+  competitiveRatings       CompetitiveRating[]
+  competitivePeriodStats   CompetitivePeriodStat[]
+  matchmakingEntry         MatchmakingQueue?
+  battleParticipants       BattleParticipant[]
+  battleSubmissions        BattleSubmission[]
+  ratingHistory            RatingHistory[]
+  achievements             StudentAchievement[]
+  battleReportsFiled       BattleReport[]              @relation("Reporter")
+  syncOperations           SyncOperation[]
+  syncAcknowledgments      StudentSyncAcknowledgment[]
+
+  @@index([role, isActive])
+  @@map("users")
+}
+
+model Session {
+  id        String   @id @default(uuid())
+  expiresAt DateTime
+  token     String   @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  ipAddress String?
+  userAgent String?
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("sessions")
+}
+
+model Account {
+  id                    String    @id @default(uuid())
+  accountId             String
+  providerId            String
+  userId                String
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accessToken           String?
+  refreshToken          String?
+  idToken               String?
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope                 String?
+  password              String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  @@index([userId])
+  @@map("accounts")
+}
+
+model Verification {
+  id         String    @id @default(uuid())
+  identifier String
+  value      String
+  expiresAt  DateTime
+  createdAt  DateTime? @default(now())
+  updatedAt  DateTime? @updatedAt
+
+  @@index([identifier])
+  @@map("verifications")
+}
+
+model UserProfile {
+  userId                  String    @id
+  user                    User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  registeredSubjectIds    String[]  @default([])
+  subjectCombinationKey   String?
+  subjectCombinationLabel String?
+  lastActiveAt            DateTime?
+  createdAt               DateTime  @default(now())
+  updatedAt               DateTime  @updatedAt
+
+  @@index([subjectCombinationKey])
+  @@map("user_profiles")
+}
+
+model PlatformSetting {
+  key       String   @id
+  value     Json
+  updatedBy String?
+  updatedAt DateTime @updatedAt
+
+  @@map("platform_settings")
+}
+
+model AdminAuditLog {
+  id         String   @id @default(uuid())
+  adminId    String
+  admin      User     @relation(fields: [adminId], references: [id], onDelete: Cascade)
+  action     String
+  targetType String
+  targetId   String?
+  details    Json     @default("{}")
+  createdAt  DateTime @default(now())
+
+  @@index([adminId, createdAt(sort: Desc)])
+  @@index([targetType, targetId])
+  @@map("admin_audit_logs")
+}
+
+model ActivitySession {
+  id                    String   @id @default(uuid())
+  studentId             String
+  student               User     @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  activityDate          String
+  activeDurationSeconds Int      @default(0)
+  lastHeartbeatAt       DateTime @default(now())
+  metadata              Json     @default("{}")
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  @@index([studentId, activityDate(sort: Desc)])
+  @@map("activity_sessions")
+}
+
+// ============================================================================
+// CURRICULUM & QUESTION BANK
+// ============================================================================
+
+model Subject {
+  id           String   @id @default(uuid())
+  title        String
+  slug         String   @unique
+  subjectCode  String?
+  icon         String?
+  description  String   @default("")
+  displayOrder Int      @default(1)
+  isPublished  Boolean  @default(false)
+  isArchived   Boolean  @default(false)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  topics              Topic[]
+  questions           Question[]
+  practiceSets        PracticeQuestionSet[]
+  practiceQuestions   PracticeQuestion[]
+  assessmentAttempts  AssessmentAttempt[]
+  practiceAttempts    PracticeAttempt[]
+  subjectProgress     StudentSubjectProgress[]
+  topicProgress       StudentTopicProgress[]
+  topicUnlocks        PermanentTopicUnlock[]
+  topicMasteries      PermanentTopicMastery[]
+  competitiveRatings  CompetitiveRating[]
+  battleChallenges    BattleChallenge[]
+
+  @@index([isPublished, displayOrder])
+  @@map("subjects")
+}
+
+model Topic {
+  id               String   @id @default(uuid())
+  subjectId        String
+  subject          Subject  @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  title            String
+  description      String   @default("")
+  displayOrder     Int      @default(1)
+  isPublished      Boolean  @default(false)
+  isArchived       Boolean  @default(false)
+  masteryThreshold Int      @default(90)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  questionSets       QuestionSet[]
+  questions          Question[]
+  practiceSets       PracticeQuestionSet[]
+  practiceQuestions  PracticeQuestion[]
+  assessmentAttempts AssessmentAttempt[]
+  practiceAttempts   PracticeAttempt[]
+  topicProgress      StudentTopicProgress[]
+  topicUnlocks       PermanentTopicUnlock[]
+  topicMasteries     PermanentTopicMastery[]
+  topicLocks         StudentTopicLock[]
+  battleChallenges   BattleChallenge[]
+
+  @@index([subjectId, displayOrder])
+  @@index([subjectId, isPublished, displayOrder])
+  @@map("topics")
+}
+
+model QuestionSet {
+  id              String                    @id @default(uuid())
+  topicId         String
+  topic           Topic                     @relation(fields: [topicId], references: [id], onDelete: Cascade)
+  title           String
+  description     String                    @default("")
+  isActive        Boolean                   @default(false)
+  isPublished     Boolean                   @default(false)
+  isArchived      Boolean                   @default(false)
+  isWithdrawn     Boolean                   @default(false)
+  version         Int                       @default(1)
+  contentChecksum String                    @default("")
+  offlinePolicy   OfflineAvailabilityPolicy @default(practice_only)
+  createdAt       DateTime                  @default(now())
+  updatedAt       DateTime                  @updatedAt
+
+  questions          Question[]
+  assessmentAttempts AssessmentAttempt[]
+
+  @@index([topicId, isActive, isPublished])
+  @@map("question_sets")
+}
+
+model ImportBatch {
+  id            String   @id @default(uuid())
+  subjectId     String?
+  topicId       String?
+  questionSetId String?
+  adminId       String?
+  sourceFormat  String   @default("csv")
+  totalRows     Int      @default(0)
+  importedCount Int      @default(0)
+  failedCount   Int      @default(0)
+  status        String   @default("completed")
+  summary       Json     @default("{}")
+  createdAt     DateTime @default(now())
+
+  questions Question[]
+
+  @@index([createdAt(sort: Desc)])
+  @@map("import_batches")
+}
+
+model Question {
+  id                 String             @id @default(uuid())
+  questionSetId      String
+  questionSet        QuestionSet        @relation(fields: [questionSetId], references: [id], onDelete: Cascade)
+  subjectId          String
+  subject            Subject            @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  topicId            String
+  topic              Topic              @relation(fields: [topicId], references: [id], onDelete: Cascade)
+  questionType       QuestionType
+  promptMarkdown     String
+  difficulty         QuestionDifficulty @default(medium)
+  marks              Int                @default(1)
+  allocatedSeconds   Int?
+  timingSource       String?
+  displayOrder       Int                @default(1)
+  status             QuestionStatus     @default(draft)
+  explanationPrivate String?
+  requiresUnit       Boolean            @default(false)
+  maxLength          Int?
+  essayConfig        Json?
+  importBatchId      String?
+  importBatch        ImportBatch?       @relation(fields: [importBatchId], references: [id], onDelete: SetNull)
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  options         QuestionOption[]
+  acceptedAnswers AcceptedAnswer[]
+  images          QuestionImage[]
+
+  @@index([questionSetId, status, displayOrder])
+  @@index([subjectId, topicId, status])
+  @@map("questions")
+}
+
+model QuestionOption {
+  id           String   @id @default(uuid())
+  questionId   String
+  question     Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  optionLabel  String
+  optionText   String
+  displayOrder Int      @default(1)
+  isCorrect    Boolean  @default(false)
+
+  @@index([questionId, displayOrder])
+  @@map("question_options")
+}
+
+model AcceptedAnswer {
+  id                 String         @id @default(uuid())
+  questionId         String
+  question           Question       @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  answerText         String?
+  normalizedText     String?
+  numericValue       String?
+  toleranceType      ToleranceType?
+  toleranceValue     Float?
+  unit               String?
+  caseSensitive      Boolean        @default(false)
+  mathCanonical      String?
+  metadata           Json?
+
+  @@index([questionId])
+  @@map("accepted_answers")
+}
+
+model QuestionImage {
+  id        String   @id @default(uuid())
+  questionId String
+  question  Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  blobId    String?
+  publicUrl String
+  altText   String   @default("")
+  width     Int?
+  height    Int?
+  createdAt DateTime @default(now())
+
+  @@index([questionId])
+  @@map("question_images")
+}
+
+model QuestionImageBlob {
+  id         String   @id @default(uuid())
+  mimeType   String   @default("image/png")
+  dataBase64 String
+  byteSize   Int      @default(0)
+  createdBy  String?
+  createdAt  DateTime @default(now())
+
+  @@map("question_image_blobs")
+}
+
+// ============================================================================
+// ISOLATED PRACTICE MODULE
+// ============================================================================
+
+model PracticeQuestionSet {
+  id              String                    @id @default(uuid())
+  subjectId       String
+  subject         Subject                   @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  topicId         String?
+  topic           Topic?                    @relation(fields: [topicId], references: [id], onDelete: SetNull)
+  title           String
+  description     String                    @default("")
+  isPublished     Boolean                   @default(false)
+  isWithdrawn     Boolean                   @default(false)
+  version         Int                       @default(1)
+  contentChecksum String                    @default("")
+  offlinePolicy   OfflineAvailabilityPolicy @default(practice_only)
+  createdAt       DateTime                  @default(now())
+  updatedAt       DateTime                  @updatedAt
+
+  questions PracticeQuestion[]
+  attempts  PracticeAttempt[]
+
+  @@index([subjectId, isPublished])
+  @@map("practice_question_sets")
+}
+
+model PracticeQuestion {
+  id                    String              @id @default(uuid())
+  practiceQuestionSetId String
+  practiceQuestionSet   PracticeQuestionSet @relation(fields: [practiceQuestionSetId], references: [id], onDelete: Cascade)
+  subjectId             String
+  subject               Subject             @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  topicId               String?
+  topic                 Topic?              @relation(fields: [topicId], references: [id], onDelete: SetNull)
+  questionType          QuestionType
+  promptMarkdown        String
+  difficulty            QuestionDifficulty  @default(medium)
+  marks                 Int                 @default(1)
+  allocatedSeconds      Int?
+  displayOrder          Int                 @default(1)
+  status                QuestionStatus      @default(published)
+  explanationPrivate    String?
+  requiresUnit          Boolean             @default(false)
+  maxLength             Int?
+  createdAt             DateTime            @default(now())
+  updatedAt             DateTime            @updatedAt
+
+  options         PracticeQuestionOption[]
+  acceptedAnswers PracticeAcceptedAnswer[]
+
+  @@index([practiceQuestionSetId, status, displayOrder])
+  @@map("practice_questions")
+}
+
+model PracticeQuestionOption {
+  id                 String           @id @default(uuid())
+  practiceQuestionId String
+  practiceQuestion   PracticeQuestion @relation(fields: [practiceQuestionId], references: [id], onDelete: Cascade)
+  optionLabel        String
+  optionText         String
+  displayOrder       Int              @default(1)
+  isCorrect          Boolean          @default(false)
+
+  @@index([practiceQuestionId, displayOrder])
+  @@map("practice_question_options")
+}
+
+model PracticeAcceptedAnswer {
+  id                 String           @id @default(uuid())
+  practiceQuestionId String
+  practiceQuestion   PracticeQuestion @relation(fields: [practiceQuestionId], references: [id], onDelete: Cascade)
+  answerText         String?
+  normalizedText     String?
+  numericValue       String?
+  toleranceType      ToleranceType?
+  toleranceValue     Float?
+  unit               String?
+  caseSensitive      Boolean          @default(false)
+  mathCanonical      String?
+  metadata           Json?
+
+  @@index([practiceQuestionId])
+  @@map("practice_accepted_answers")
+}
+
+model PracticeAttempt {
+  id                    String               @id @default(uuid())
+  studentId             String
+  student               User                 @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  subjectId             String
+  subject               Subject              @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  topicId               String?
+  topic                 Topic?               @relation(fields: [topicId], references: [id], onDelete: SetNull)
+  practiceQuestionSetId String?
+  practiceQuestionSet   PracticeQuestionSet? @relation(fields: [practiceQuestionSetId], references: [id], onDelete: SetNull)
+  status                AttemptStatus        @default(in_progress)
+  totalQuestions        Int                  @default(0)
+  answeredCount         Int                  @default(0)
+  correctCount          Int                  @default(0)
+  incorrectCount        Int                  @default(0)
+  scorePercentage       Float                @default(0)
+  questionOrder         String[]             @default([])
+  optionOrders          Json                 @default("{}")
+  startedAt             DateTime             @default(now())
+  completedAt           DateTime?
+  activeDurationSeconds Int                  @default(0)
+  createdAt             DateTime             @default(now())
+
+  responses PracticeResponse[]
+
+  @@index([studentId, startedAt(sort: Desc)])
+  @@map("practice_attempts")
+}
+
+model PracticeResponse {
+  id                 String          @id @default(uuid())
+  attemptId          String
+  attempt            PracticeAttempt @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  studentId          String
+  practiceQuestionId String
+  submittedPayload   Json
+  isCorrect          Boolean         @default(false)
+  answeredAt         DateTime        @default(now())
+
+  @@unique([attemptId, practiceQuestionId])
+  @@index([studentId, practiceQuestionId])
+  @@map("practice_responses")
+}
+
+// ============================================================================
+// STRUCTURED ASSESSMENTS & 90% PROGRESSION
+// ============================================================================
+
+model AssessmentAttempt {
+  id                    String        @id @default(uuid())
+  studentId             String
+  student               User          @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  subjectId             String
+  subject               Subject       @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  topicId               String
+  topic                 Topic         @relation(fields: [topicId], references: [id], onDelete: Cascade)
+  questionSetId         String
+  questionSet           QuestionSet   @relation(fields: [questionSetId], references: [id], onDelete: Cascade)
+  attemptKind           AttemptKind   @default(topic_assessment)
+  quizBatchId           String?
+  quizBatch             QuizBatch?    @relation(fields: [quizBatchId], references: [id], onDelete: SetNull)
+  quizVersionId         String?
+  combinationKey        String?
+  attemptNumber         Int           @default(1)
+  status                AttemptStatus @default(in_progress)
+  lifecycleState        String?
+  terminalState         String?
+  terminationReason     String?
+  terminatedAt          DateTime?
+  activeSessionId       String?
+  lastHeartbeatAt       DateTime?
+  integrityStatus       String?
+  manualGradingStatus   String?
+  totalQuestions        Int           @default(0)
+  totalMarks            Float         @default(0)
+  earnedMarks           Float         @default(0)
+  answeredCount         Int           @default(0)
+  correctCount          Int           @default(0)
+  incorrectCount        Int           @default(0)
+  scorePercentage       Float         @default(0)
+  isQualified           Boolean       @default(false)
+  questionOrder         String[]      @default([])
+  optionOrders          Json          @default("{}")
+  serverDeadlineAt      DateTime?
+  startedAt             DateTime      @default(now())
+  submittedAt           DateTime?
+  completedAt           DateTime?
+  activeDurationSeconds Int           @default(0)
+  createdAt             DateTime      @default(now())
+
+  responses         AssessmentResponse[]
+  monitoringSession AssessmentMonitoringSession?
+  integrityEvents   AssessmentIntegrityEvent[]
+  integrityReview   AssessmentIntegrityReview?
+
+  @@index([studentId, topicId, status])
+  @@index([studentId, status, completedAt(sort: Desc)])
+  @@index([status, completedAt(sort: Desc)])
+  @@index([quizBatchId, studentId])
+  @@map("assessment_attempts")
+}
+
+model AssessmentResponse {
+  id               String            @id @default(uuid())
+  attemptId        String
+  attempt          AssessmentAttempt @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  studentId        String
+  questionId       String
+  submittedPayload Json
+  isCorrect        Boolean           @default(false)
+  earnedMarks      Float             @default(0)
+  maxMarks         Float             @default(1)
+  changeCount      Int               @default(0)
+  manualGradeNotes String?
+  gradedBy         String?
+  gradedAt         DateTime?
+  answeredAt       DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+
+  @@unique([attemptId, questionId])
+  @@index([studentId, questionId])
+  @@map("assessment_responses")
+}
+
+model StudentTopicProgress {
+  id                    String    @id @default(uuid())
+  studentId             String
+  student               User      @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  subjectId             String
+  subject               Subject   @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  topicId               String
+  topic                 Topic     @relation(fields: [topicId], references: [id], onDelete: Cascade)
+  latestScore           Float?
+  latestQualified       Boolean   @default(false)
+  bestScore             Float?
+  averageScore          Float?
+  completedAttemptsCount Int      @default(0)
+  totalTimeSeconds      Int       @default(0)
+  lastAttemptId         String?
+  updatedAt             DateTime  @updatedAt
+
+  @@unique([studentId, topicId])
+  @@index([studentId, subjectId])
+  @@map("student_topic_progress")
+}
+
+model StudentSubjectProgress {
+  id                   String   @id @default(uuid())
+  studentId            String
+  student              User     @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  subjectId            String
+  subject              Subject  @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  masteredTopicsCount  Int      @default(0)
+  totalTopicsCount     Int      @default(0)
+  averageScore         Float?
+  totalTimeSeconds     Int      @default(0)
+  updatedAt            DateTime @updatedAt
+
+  @@unique([studentId, subjectId])
+  @@map("student_subject_progress")
+}
+
+model PermanentTopicUnlock {
+  id                 String   @id @default(uuid())
+  studentId          String
+  student            User     @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  subjectId          String
+  subject            Subject  @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  topicId            String
+  topic              Topic    @relation(fields: [topicId], references: [id], onDelete: Cascade)
+  unlockedByAttemptId String?
+  unlockSource       String   @default("assessment_mastery")
+  unlockedAt         DateTime @default(now())
+
+  @@unique([studentId, topicId])
+  @@index([studentId, subjectId])
+  @@map("permanent_topic_unlocks")
+}
+
+model PermanentTopicMastery {
+  id                 String   @id @default(uuid())
+  studentId          String
+  student            User     @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  subjectId          String
+  subject            Subject  @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  topicId            String
+  topic              Topic    @relation(fields: [topicId], references: [id], onDelete: Cascade)
+  masteredByAttemptId String?
+  masteredScore      Float?
+  masteredAt         DateTime @default(now())
+
+  @@unique([studentId, topicId])
+  @@index([studentId, subjectId])
+  @@map("permanent_topic_masteries")
+}
+
+model StudentTopicLock {
+  id              String    @id @default(uuid())
+  studentId       String
+  student         User      @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  topicId         String
+  topic           Topic     @relation(fields: [topicId], references: [id], onDelete: Cascade)
+  activeAttemptId String?
+  reason          String?
+  lockedBy        String?
+  lockedUntil     DateTime?
+  lockedAt        DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@unique([studentId, topicId])
+  @@map("student_topic_locks")
+}
+
+model StudentActiveAssessmentLock {
+  studentId     String   @id
+  student       User     @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  attemptId     String
+  sessionToken  String?
+  lockedAt      DateTime @default(now())
+  lastHeartbeat DateTime @default(now())
+
+  @@map("student_active_assessment_locks")
+}
+
+// ============================================================================
+// QUIZ BATCHES & RANKINGS
+// ============================================================================
+
+model QuizBatch {
+  id                      String                  @id @default(uuid())
+  title                   String
+  description             String                  @default("")
+  instructions            String                  @default("")
+  category                QuizBatchCategory       @default(normal_quiz)
+  status                  QuizBatchStatus         @default(DRAFT)
+  subjectIds              String[]                @default([])
+  subjectAllocations      Json                    @default("[]")
+  durationSeconds         Int                     @default(1800)
+  opensAt                 DateTime
+  closesAt                DateTime
+  maxAttempts             Int                     @default(1)
+  isCompulsory            Boolean                 @default(false)
+  resultReleasePolicy     ResultReleasePolicy     @default(immediate)
+  allowAnswerReview       Boolean                 @default(true)
+  contributesToRanking    Boolean                 @default(true)
+  unlocksTopics           Boolean                 @default(false)
+  qualifyingThreshold     Int                     @default(90)
+  qualifyingAttemptPolicy QualifyingAttemptPolicy @default(latest)
+  monitoringMode          MonitoringMode          @default(DISABLED)
+  integrityPolicy         Json                    @default("{}")
+  createdBy               String
+  publishedAt             DateTime?
+  publishedVersionCount   Int                     @default(0)
+  eligibleStudentCount    Int                     @default(0)
+  createdAt               DateTime                @default(now())
+  updatedAt               DateTime                @updatedAt
+
+  versions         QuizBatchVersion[]
+  snapshots        QuizQuestionSnapshot[]
+  eligibleStudents QuizEligibleStudent[]
+  attempts         AssessmentAttempt[]
+
+  @@index([status, opensAt, closesAt])
+  @@map("quiz_batches")
+}
+
+model QuizBatchVersion {
+  id                   String   @id @default(uuid())
+  batchId              String
+  batch                QuizBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  combinationKey       String
+  combinationLabel     String
+  subjectIds           String[] @default([])
+  subjectTitles        String[] @default([])
+  questionSnapshotIds  String[] @default([])
+  totalQuestions       Int      @default(0)
+  totalMarks           Float    @default(0)
+  eligibleStudentCount Int      @default(0)
+  frozenAt             DateTime @default(now())
+
+  snapshots QuizQuestionSnapshot[]
+
+  @@unique([batchId, combinationKey])
+  @@map("quiz_batch_versions")
+}
+
+model QuizQuestionSnapshot {
+  id               String           @id @default(uuid())
+  batchId          String
+  batch            QuizBatch        @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  versionId        String
+  version          QuizBatchVersion @relation(fields: [versionId], references: [id], onDelete: Cascade)
+  sourceQuestionId String
+  subjectId        String
+  questionType     QuestionType
+  promptMarkdown   String
+  difficulty       QuestionDifficulty
+  marks            Float            @default(1)
+  allocatedSeconds Int              @default(60)
+  displayOrder     Int              @default(1)
+  options          Json             @default("[]")
+  acceptedAnswers  Json             @default("[]")
+  essayConfig      Json?
+  requiresUnit     Boolean          @default(false)
+  maxLength        Int?
+  imageIds         String[]         @default([])
+  frozenAt         DateTime         @default(now())
+
+  @@index([versionId, displayOrder])
+  @@map("quiz_question_snapshots")
+}
+
+model QuizEligibleStudent {
+  id             String    @id @default(uuid())
+  batchId        String
+  batch          QuizBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  studentId      String
+  student        User      @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  combinationKey String
+  versionId      String?
+  notifiedAt     DateTime?
+  createdAt      DateTime  @default(now())
+
+  @@unique([batchId, studentId])
+  @@index([studentId])
+  @@map("quiz_eligible_students")
+}
+
+model RankingConfiguration {
+  id                         String                  @id @default("default")
+  dailyWeight                Float                   @default(30)
+  structuredAssessmentWeight Float                   @default(30)
+  quizBatchWeight            Float                   @default(40)
+  qualifyingAttemptPolicy    QualifyingAttemptPolicy @default(latest)
+  updatedBy                  String?
+  updatedAt                  DateTime                @updatedAt
+
+  @@map("ranking_configurations")
+}
+
+model RankingContribution {
+  id                   String                      @id @default(uuid())
+  studentId            String
+  student              User                        @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  category             RankingContributionCategory
+  sourceId             String
+  groupKey             String
+  subjectId            String?
+  topicId              String?
+  normalizedPercentage Float
+  periodDay            String
+  periodWeek           String
+  periodMonth          String
+  status               RankingContributionStatus   @default(ACTIVE)
+  occurredAt           DateTime
+  createdAt            DateTime                    @default(now())
+
+  @@index([studentId, status, category])
+  @@index([periodDay, status])
+  @@index([periodWeek, status])
+  @@index([periodMonth, status])
+  @@map("ranking_contributions")
+}
+
+model LeaderboardSnapshot {
+  id         String   @id @default(uuid())
+  scopeKey   String
+  period     String
+  entries    Json     @default("[]")
+  computedAt DateTime @default(now())
+
+  @@index([scopeKey, period, computedAt(sort: Desc)])
+  @@map("leaderboard_snapshots")
+}
+
+model StudentNotification {
+  id        String    @id @default(uuid())
+  studentId String
+  student   User      @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  type      String
+  title     String
+  message   String
+  metadata  Json      @default("{}")
+  isRead    Boolean   @default(false)
+  readAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([studentId, isRead, createdAt(sort: Desc)])
+  @@map("student_notifications")
+}
+
+// ============================================================================
+// INTEGRITY MONITORING & REVIEW
+// ============================================================================
+
+model AssessmentMonitoringSession {
+  attemptId          String            @id
+  attempt            AssessmentAttempt @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  studentId          String
+  cameraEnabled      Boolean           @default(false)
+  microphoneEnabled  Boolean           @default(false)
+  permissionState    Json              @default("{}")
+  limitations        String[]          @default([])
+  startedAt          DateTime          @default(now())
+  endedAt            DateTime?
+  updatedAt          DateTime          @updatedAt
+
+  @@index([studentId])
+  @@map("assessment_monitoring_sessions")
+}
+
+model AssessmentIntegrityEvent {
+  id              String            @id @default(uuid())
+  attemptId       String
+  attempt         AssessmentAttempt @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  studentId       String
+  eventType       String
+  source          String
+  confidence      String
+  durationMs      Int               @default(0)
+  details         Json              @default("{}")
+  dedupeKey       String?
+  occurredAt      DateTime          @default(now())
+  createdAt       DateTime          @default(now())
+
+  @@index([attemptId, occurredAt])
+  @@index([studentId, occurredAt(sort: Desc)])
+  @@map("assessment_integrity_events")
+}
+
+model AssessmentIntegrityReview {
+  id                String                @id @default(uuid())
+  attemptId         String                @unique
+  attempt           AssessmentAttempt     @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  studentId         String
+  student           User                  @relation("StudentReviews", fields: [studentId], references: [id], onDelete: Cascade)
+  studentName       String
+  subjectId         String
+  subjectTitle      String
+  topicId           String
+  topicTitle        String
+  scorePercentage   Float
+  masteryThreshold  Float
+  reachedThreshold  Boolean
+  concernLevel      ConcernLevel
+  suspicionScore    Float
+  reviewStatus      IntegrityReviewStatus @default(PENDING_INTEGRITY_REVIEW)
+  progressionHeld   Boolean               @default(true)
+  triggerReason     String
+  evidenceSummary   Json                  @default("{}")
+  adminNotes        String?
+  resolvedBy        String?
+  resolver          User?                 @relation("AdminResolvedReviews", fields: [resolvedBy], references: [id], onDelete: SetNull)
+  resolvedAt        DateTime?
+  createdAt         DateTime              @default(now())
+  updatedAt         DateTime              @updatedAt
+
+  notifications AdminNotification[]
+  auditLogs     IntegrityReviewAuditLog[]
+
+  @@index([reviewStatus, createdAt(sort: Desc)])
+  @@index([studentId])
+  @@map("assessment_integrity_reviews")
+}
+
+model AdminNotification {
+  id               String                    @id @default(uuid())
+  type             String                    @default("INTEGRITY_REVIEW_REQUIRED")
+  attemptId        String
+  reviewCaseId     String
+  reviewCase       AssessmentIntegrityReview @relation(fields: [reviewCaseId], references: [id], onDelete: Cascade)
+  studentId        String
+  studentName      String
+  subjectId        String
+  subjectTitle     String
+  topicId          String
+  topicTitle       String
+  scorePercentage  Float
+  masteryThreshold Float
+  reachedThreshold Boolean
+  concernLevel     ConcernLevel
+  triggerReason    String
+  reviewStatus     IntegrityReviewStatus
+  isRead           Boolean                   @default(false)
+  readAt           DateTime?
+  createdAt        DateTime                  @default(now())
+
+  @@index([isRead, createdAt(sort: Desc)])
+  @@map("admin_notifications")
+}
+
+model IntegrityReviewAuditLog {
+  id           String                    @id @default(uuid())
+  reviewCaseId String
+  reviewCase   AssessmentIntegrityReview @relation(fields: [reviewCaseId], references: [id], onDelete: Cascade)
+  attemptId    String
+  adminId      String
+  action       String
+  previousStatus IntegrityReviewStatus?
+  newStatus    IntegrityReviewStatus
+  notes        String?
+  createdAt    DateTime                  @default(now())
+
+  @@index([reviewCaseId, createdAt(sort: Desc)])
+  @@map("integrity_review_audit_logs")
+}
+
+// ============================================================================
+// COMPETITIVE ACADEMIC ARENA
+// ============================================================================
+
+model CompetitiveProfile {
+  studentId           String   @id
+  student             User     @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  globalRating        Float    @default(1200)
+  globalProvisional   Boolean  @default(true)
+  totalBattles        Int      @default(0)
+  wins                Int      @default(0)
+  losses              Int      @default(0)
+  draws               Int      @default(0)
+  currentWinStreak    Int      @default(0)
+  bestWinStreak       Int      @default(0)
+  avgAccuracy         Float    @default(0)
+  avgResponseTimeMs   Float    @default(0)
+  updatedAt           DateTime @updatedAt
+
+  @@index([globalRating(sort: Desc)])
+  @@map("competitive_profiles")
+}
+
+model CompetitiveRating {
+  id          String          @id @default(uuid())
+  studentId   String
+  student     User            @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  scopeType   RatingScopeType
+  scopeKey    String
+  subjectId   String?
+  subject     Subject?        @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  topicId     String?
+  rating      Float           @default(1200)
+  provisional Boolean         @default(true)
+  battles     Int             @default(0)
+  wins        Int             @default(0)
+  losses      Int             @default(0)
+  draws       Int             @default(0)
+  avgAccuracy Float           @default(0)
+  updatedAt   DateTime        @updatedAt
+
+  @@unique([studentId, scopeKey])
+  @@index([scopeKey, rating(sort: Desc)])
+  @@map("competitive_ratings")
+}
+
+model CompetitivePeriodStat {
+  id             String   @id @default(uuid())
+  studentId      String
+  student        User     @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  periodScopeKey String
+  periodRating   Float    @default(1200)
+  battles        Int      @default(0)
+  wins           Int      @default(0)
+  losses         Int      @default(0)
+  draws          Int      @default(0)
+  updatedAt      DateTime @updatedAt
+
+  @@unique([studentId, periodScopeKey])
+  @@index([periodScopeKey, periodRating(sort: Desc)])
+  @@map("competitive_period_stats")
+}
+
+model MatchmakingQueue {
+  studentId     String   @id
+  student       User     @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  subjectId     String
+  topicId       String
+  questionCount Int      @default(10)
+  durationSeconds Int    @default(300)
+  rating        Float    @default(1200)
+  queuedAt      DateTime @default(now())
+
+  @@index([subjectId, topicId, queuedAt])
+  @@map("matchmaking_queue")
+}
+
+model BattleChallenge {
+  id                      String       @id @default(uuid())
+  mode                    BattleMode
+  status                  BattleStatus @default(lobby)
+  hostId                  String
+  subjectId               String
+  subject                 Subject      @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  topicId                 String
+  topic                   Topic        @relation(fields: [topicId], references: [id], onDelete: Cascade)
+  questionCount           Int          @default(10)
+  durationSeconds         Int          @default(300)
+  maxParticipants         Int          @default(2)
+  allowAnswerModification Boolean      @default(false)
+  participantIds          String[]     @default([])
+  invitedIds              String[]     @default([])
+  questionIds             String[]     @default([])
+  optionOrders            Json         @default("{}")
+  countdownStartsAt       DateTime?
+  battleStartsAt          DateTime?
+  battleEndsAt            DateTime?
+  createdAt               DateTime     @default(now())
+  updatedAt               DateTime     @updatedAt
+
+  liveState    BattleLiveState?
+  participants BattleParticipant[]
+  submissions  BattleSubmission[]
+  result       BattleResult?
+  reports      BattleReport[]
+
+  @@index([status, createdAt(sort: Desc)])
+  @@map("battle_challenges")
+}
+
+model BattleLiveState {
+  battleId                String          @id
+  battle                  BattleChallenge @relation(fields: [battleId], references: [id], onDelete: Cascade)
+  mode                    BattleMode
+  status                  BattleStatus
+  hostId                  String
+  subjectId               String
+  subjectTitle            String
+  topicId                 String
+  topicTitle              String
+  questionCount           Int
+  durationSeconds         Int
+  maxParticipants         Int
+  allowAnswerModification Boolean         @default(false)
+  participantIds          String[]        @default([])
+  invitedIds              String[]        @default([])
+  countdownStartsAt       DateTime?
+  battleStartsAt          DateTime?
+  battleEndsAt            DateTime?
+  participants            Json            @default("{}")
+  updatedAt               DateTime        @updatedAt
+
+  @@map("battle_live_states")
+}
+
+model BattleParticipant {
+  id             String          @id @default(uuid())
+  battleId       String
+  battle         BattleChallenge @relation(fields: [battleId], references: [id], onDelete: Cascade)
+  studentId      String
+  student        User            @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  isHost         Boolean         @default(false)
+  joinedAt       DateTime        @default(now())
+  answeredCount  Int             @default(0)
+  correctCount   Int             @default(0)
+  incorrectCount Int             @default(0)
+  finishedAt     DateTime?
+
+  @@unique([battleId, studentId])
+  @@index([studentId])
+  @@map("battle_participants")
+}
+
+model BattleSubmission {
+  id               String          @id @default(uuid())
+  battleId         String
+  battle           BattleChallenge @relation(fields: [battleId], references: [id], onDelete: Cascade)
+  studentId        String
+  student          User            @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  questionId       String
+  submittedPayload Json
+  isCorrect        Boolean         @default(false)
+  responseTimeMs   Int             @default(0)
+  submittedAt      DateTime        @default(now())
+
+  @@unique([battleId, studentId, questionId])
+  @@index([battleId, studentId])
+  @@map("battle_submissions")
+}
+
+model BattleResult {
+  battleId         String          @id
+  battle           BattleChallenge @relation(fields: [battleId], references: [id], onDelete: Cascade)
+  mode             BattleMode
+  status           BattleStatus
+  subjectId        String
+  subjectTitle     String
+  topicId          String
+  topicTitle       String
+  questionCount    Int
+  durationSeconds  Int
+  participantCount Int
+  winnerIds        String[]        @default([])
+  isDraw           Boolean         @default(false)
+  winReason        String
+  standings        Json            @default("[]")
+  startedAt        DateTime?
+  finalizedAt      DateTime        @default(now())
+  voidReason       String?
+
+  @@index([finalizedAt(sort: Desc)])
+  @@map("battle_results")
+}
+
+model BattlePairDailyCount {
+  id          String   @id @default(uuid())
+  pairKey     String
+  dayKey      String
+  ratedCount  Int      @default(0)
+  updatedAt   DateTime @updatedAt
+
+  @@unique([pairKey, dayKey])
+  @@map("battle_pair_daily_counts")
+}
+
+model BattleReport {
+  id         String          @id @default(uuid())
+  battleId   String
+  battle     BattleChallenge @relation(fields: [battleId], references: [id], onDelete: Cascade)
+  reporterId String
+  reporter   User            @relation("Reporter", fields: [reporterId], references: [id], onDelete: Cascade)
+  reason     String
+  details    String?
+  status     String          @default("pending")
+  reviewedBy String?
+  reviewedAt DateTime?
+  createdAt  DateTime        @default(now())
+
+  @@index([status, createdAt(sort: Desc)])
+  @@map("battle_reports")
+}
+
+model RatingHistory {
+  id         String   @id @default(uuid())
+  studentId  String
+  student    User     @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  battleId   String
+  scopeKey   String   @default("global")
+  rating     Float
+  accuracy   Float    @default(0)
+  recordedAt DateTime @default(now())
+
+  @@index([studentId, scopeKey, recordedAt(sort: Desc)])
+  @@map("rating_history")
+}
+
+model AchievementDefinition {
+  code               String  @id
+  title              String
+  description        String
+  category           String
+  tier               String
+  iconName           String
+  thresholdValue     Float
+  secondaryThreshold Float?
+  subjectSlug        String?
+  isActive           Boolean @default(true)
+
+  studentAchievements StudentAchievement[]
+
+  @@map("achievement_definitions")
+}
+
+model StudentAchievement {
+  id           String                @id @default(uuid())
+  studentId    String
+  student      User                  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  code         String
+  definition   AchievementDefinition @relation(fields: [code], references: [code], onDelete: Cascade)
+  earnedAt     DateTime              @default(now())
+
+  @@unique([studentId, code])
+  @@index([studentId])
+  @@map("student_achievements")
+}
+
+// ============================================================================
+// OFFLINE SYNCHRONIZATION
+// ============================================================================
+
+model SyncOperation {
+  operationId String   @id
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type        String
+  status      String   @default("completed")
+  result      Json?
+  createdAt   DateTime @default(now())
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@map("sync_operations")
+}
+
+model StudentSyncAcknowledgment {
+  id        String   @id @default(uuid())
+  studentId String
+  student   User     @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  setId     String
+  kind      String
+  version   Int
+  ackedAt   DateTime @default(now())
+
+  @@unique([studentId, setId, kind])
+  @@map("student_sync_acknowledgments")
+}

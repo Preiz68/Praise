@@ -27,8 +27,6 @@
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "decimal.js": "^10.6.0",
-    "firebase": "^13.4.0",
-    "firebase-admin": "^14.5.1",
     "idb": "^8.0.4",
     "katex": "^0.19.1",
     "lucide-react": "^1.88.0",

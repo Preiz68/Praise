@@ -4,7 +4,6 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
-import { onAuthStateChanged, signInWithCustomToken, signOut } from "firebase/auth";
 import {
   LayoutDashboard,
   BookOpen,
@@ -29,7 +28,6 @@ import {
   WifiOff,
 } from "lucide-react";
 import { cn } from "@/lib/utils/cn";
-import { getFirebaseClientAuth } from "@/lib/firebase/client";
 import { useOnlineStatus } from "@/hooks/useOnlineStatus";
 import { clearSwUserCaches } from "@/lib/pwa/sw-bridge";
 import { clearUserOfflineData } from "@/lib/offline/db";
@@ -134,54 +132,7 @@ export function AppShell({
   const [mobileOpen, setMobileOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
 
-  // Keep Firebase Client Auth synchronized with the server-verified `__session` identity
-  // so Firestore real-time listeners (e.g., Arena live battles) never use stale or missing client auth.
-  useEffect(() => {
-    if (!userId) return;
-    let cancelled = false;
-    let syncing = false;
-    let unsubscribe: (() => void) | undefined;
-
-    try {
-      const clientAuth = getFirebaseClientAuth();
-      unsubscribe = onAuthStateChanged(clientAuth, async (fbUser) => {
-        if (cancelled || syncing) return;
-        if (fbUser && fbUser.uid === userId) return;
-
-        syncing = true;
-        try {
-          const res = await fetch("/api/auth/session", {
-            method: "GET",
-            cache: "no-store",
-          });
-          if (!res.ok) {
-            if ((res.status === 401 || res.status === 403) && !cancelled) {
-              await signOut(clientAuth).catch(() => {});
-              queryClient.clear();
-              router.replace("/login?error=session_expired");
-              router.refresh();
-            }
-            return;
-          }
-          const data = (await res.json()) as { customToken?: string };
-          if (data.customToken && !cancelled) {
-            await signInWithCustomToken(clientAuth, data.customToken);
-          }
-        } catch {
-          // Non-fatal: REST endpoints still rely on HttpOnly __session cookie
-        } finally {
-          syncing = false;
-        }
-      });
-    } catch {
-      // Ignore if client Firebase config is unavailable in test harness
-    }
-
-    return () => {
-      cancelled = true;
-      unsubscribe?.();
-    };
-  }, [userId, queryClient, router]);
+  // Session verification is handled via HttpOnly Better Auth session cookies.
 
   useEffect(() => {
     if (!mobileOpen) return;
@@ -195,12 +146,7 @@ export function AppShell({
   async function handleLogout() {
     setSigningOut(true);
     try {
-      await fetch("/api/auth/logout", { method: "POST" }).catch(() => {});
-      try {
-        await signOut(getFirebaseClientAuth());
-      } catch {
-        // Ignore client SDK sign-out errors
-      }
+      await fetch("/api/auth/sign-out", { method: "POST" }).catch(() => {});
       await clearSwUserCaches();
       if (userId) {
         await clearUserOfflineData(userId, { preservePendingSync: true }).catch(() => {});

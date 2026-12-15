@@ -12,7 +12,8 @@ import {
   BarChart3,
 } from "lucide-react";
 import { requireActiveUser } from "@/modules/auth/server";
-import { getCompetitiveProfile } from "@/modules/arena/profile-service";
+import { serverApiFetch } from "@/lib/http/server-fetch";
+import type { CompetitiveProfileDTO } from "@/types/arena";
 import { AcademicStatusCard } from "@/components/arena/AcademicStatusCard";
 import { RatingSparkline } from "@/components/arena/RatingSparkline";
 import { AchievementBadgeCard } from "@/components/arena/AchievementBadgeCard";
@@ -33,10 +34,10 @@ export default async function CompetitiveProfilePage({
   const resolvedId = studentId === "me" ? auth.ctx.userId : studentId;
   const isSelf = resolvedId === auth.ctx.userId;
 
-  let profile;
-  try {
-    profile = await getCompetitiveProfile(resolvedId);
-  } catch {
+  const profile = await serverApiFetch<CompetitiveProfileDTO>(
+    `/api/arena/profile/${encodeURIComponent(resolvedId)}`
+  );
+  if (!profile) {
     notFound();
   }
 

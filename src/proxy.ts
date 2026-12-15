@@ -1,6 +1,9 @@
 import { NextResponse, type NextRequest } from "next/server";
 
-const SESSION_COOKIE_NAME = "__session";
+const SESSION_COOKIE_NAMES = [
+  "better-auth.session_token",
+  "__Secure-better-auth.session_token",
+];
 
 function isCrossOriginMutatingApiRequest(request: NextRequest): boolean {
   if (!request.nextUrl.pathname.startsWith("/api/")) return false;
@@ -69,7 +72,9 @@ export async function proxy(request: NextRequest) {
   }
 
   const pathname = request.nextUrl.pathname;
-  const hasSessionCookie = Boolean(request.cookies.get(SESSION_COOKIE_NAME)?.value);
+  const hasSessionCookie = SESSION_COOKIE_NAMES.some((name) =>
+    Boolean(request.cookies.get(name)?.value)
+  );
 
   const isProtectedRoute =
     pathname.startsWith("/dashboard") ||

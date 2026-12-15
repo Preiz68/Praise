@@ -6,10 +6,8 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { signInWithEmailAndPassword, signOut } from "firebase/auth";
 import { Eye, EyeOff, Loader2, LogIn, ShieldCheck } from "lucide-react";
 import { loginSchema } from "@/lib/validation/schemas";
-import { getFirebaseClientAuth } from "@/lib/firebase/client";
 import { sanitizeRedirectPath } from "@/lib/security/redirect";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -28,6 +26,7 @@ function LoginForm() {
   const searchParams = useSearchParams();
   const errorParam = searchParams.get("error");
   const registeredParam = searchParams.get("registered");
+  const resetParam = searchParams.get("reset");
   const nextPath = searchParams.get("next");
 
   const [showPassword, setShowPassword] = useState(false);
@@ -39,9 +38,11 @@ function LoginForm() {
         : null
   );
   const [infoBanner] = useState<string | null>(
-    registeredParam === "1"
-      ? "Your account was created! Please sign in below to continue."
-      : null
+    resetParam === "1"
+      ? "Your password has been updated! Please sign in with your new password."
+      : registeredParam === "1"
+        ? "Your account was created! Please sign in below to continue."
+        : null
   );
 
   const {
@@ -55,49 +56,41 @@ function LoginForm() {
   async function onSubmit(values: LoginValues) {
     setServerError(null);
     try {
-      const auth = getFirebaseClientAuth();
-      const credential = await signInWithEmailAndPassword(
-        auth,
-        values.email.toLowerCase(),
-        values.password
-      );
-      const idToken = await credential.user.getIdToken(true);
-
-      const res = await fetch("/api/auth/session", {
+      const signInRes = await fetch("/api/auth/sign-in/email", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ idToken }),
+        body: JSON.stringify({
+          email: values.email.toLowerCase(),
+          password: values.password,
+        }),
       });
 
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        await signOut(auth).catch(() => {});
-        setServerError(data.error ?? "Unable to establish session.");
+      const signInData = await signInRes.json().catch(() => ({}));
+      if (!signInRes.ok) {
+        setServerError(
+          signInData.message ?? signInData.error ?? "Invalid email address or password."
+        );
+        return;
+      }
+
+      const profileRes = await fetch("/api/profile", { cache: "no-store" });
+      const profileData = await profileRes.json().catch(() => ({}));
+      if (!profileRes.ok) {
+        if (profileData.code === "ACCOUNT_INACTIVE") {
+          setServerError("Your account has been deactivated by an administrator.");
+        } else {
+          setServerError(profileData.error ?? "Unable to establish session.");
+        }
         return;
       }
 
       queryClient.clear();
-      const defaultTarget = data.role === "admin" ? "/admin" : "/dashboard";
+      const role = profileData.profile?.role;
+      const defaultTarget = role === "admin" ? "/admin" : "/dashboard";
       router.replace(sanitizeRedirectPath(nextPath, defaultTarget));
       router.refresh();
-    } catch (err) {
-      const code = (err as { code?: string } | null)?.code;
-      if (
-        code === "auth/invalid-credential" ||
-        code === "auth/wrong-password" ||
-        code === "auth/user-not-found" ||
-        code === "auth/invalid-email"
-      ) {
-        setServerError("Invalid email address or password.");
-      } else if (code === "auth/user-disabled") {
-        setServerError("Your account has been deactivated by an administrator.");
-      } else if (code === "auth/too-many-requests") {
-        setServerError("Too many failed sign-in attempts. Please wait a moment and try again.");
-      } else if (code === "auth/network-request-failed") {
-        setServerError("Network connection error while contacting authentication servers. Please retry.");
-      } else {
-        setServerError("Unable to sign in right now. Please check your credentials and retry.");
-      }
+    } catch {
+      setServerError("Network connection error while contacting authentication servers. Please retry.");
     }
   }
 
@@ -152,7 +145,15 @@ function LoginForm() {
             </div>
 
             <div className="space-y-1.5">
-              <Label htmlFor="password">Password</Label>
+              <div className="flex items-center justify-between">
+                <Label htmlFor="password">Password</Label>
+                <Link
+                  href="/forgot-password"
+                  className="text-xs font-medium text-primary hover:underline"
+                >
+                  Forgot password?
+                </Link>
+              </div>
               <div className="relative">
                 <Input
                   id="password"

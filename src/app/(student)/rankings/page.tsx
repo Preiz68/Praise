@@ -1,9 +1,9 @@
 import React from "react";
 import Link from "next/link";
 import { Trophy, TrendingUp, Swords, Crown, ArrowRight } from "lucide-react";
+import { cookies } from "next/headers";
 import { requireActiveUser } from "@/modules/auth/server";
-import { getAdminDb } from "@/lib/firebase/admin";
-import { getCompetitiveProfile } from "@/modules/arena/profile-service";
+import type { CompetitiveProfileDTO } from "@/types/arena";
 import { LeaderboardsPanel } from "@/components/arena/LeaderboardsPanel";
 import { UnifiedLeaderboardPanel } from "@/components/ranking/UnifiedLeaderboardPanel";
 import { RatingSparkline } from "@/components/arena/RatingSparkline";
@@ -17,25 +17,72 @@ export default async function StudentRankingsPage() {
   const auth = await requireActiveUser();
   if (auth.errorResponse) return null;
 
-  const db = getAdminDb();
-  const [profile, subjectsSnap, topicsSnap] = await Promise.all([
-    getCompetitiveProfile(auth.ctx.userId),
-    db.collection("subjects").where("is_published", "==", true).get(),
-    db.collection("topics").where("is_published", "==", true).get(),
+  const cookieStore = await cookies();
+  const cookieHeader = cookieStore
+    .getAll()
+    .map((c) => `${c.name}=${c.value}`)
+    .join("; ");
+  const backendUrl = (
+    process.env.BACKEND_API_URL ||
+    process.env.NEXT_PUBLIC_API_URL ||
+    "http://localhost:4000"
+  ).replace(/\/+$/, "");
+
+  const [profileRes, subjectsRes] = await Promise.all([
+    fetch(`${backendUrl}/api/arena/profile/${encodeURIComponent(auth.ctx.userId)}`, {
+      headers: { cookie: cookieHeader },
+      cache: "no-store",
+    }).catch(() => null),
+    fetch(`${backendUrl}/api/student/subjects`, {
+      headers: { cookie: cookieHeader },
+      cache: "no-store",
+    }).catch(() => null),
   ]);
 
-  const subjects = subjectsSnap.docs
-    .map((s) => ({
-      id: s.id,
-      title: String(s.data().title ?? "Subject"),
-      order: Number(s.data().display_order ?? 1),
-      topics: topicsSnap.docs
-        .filter((t) => t.data().subject_id === s.id)
-        .sort((a, b) => Number(a.data().display_order ?? 1) - Number(b.data().display_order ?? 1))
-        .map((t) => ({ id: t.id, title: String(t.data().title ?? "Topic") })),
-    }))
-    .sort((a, b) => a.order - b.order)
-    .map(({ id, title, topics }) => ({ id, title, topics }));
+  const rawProfile = profileRes?.ok ? ((await profileRes.json()) as Partial<CompetitiveProfileDTO>) : {};
+  const profile: CompetitiveProfileDTO = {
+    studentId: auth.ctx.userId,
+    displayName: rawProfile.displayName ?? auth.ctx.profile.full_name,
+    avatarUrl: rawProfile.avatarUrl ?? null,
+    academicStatus: rawProfile.academicStatus ?? {
+      level: 1,
+      title: "Apprentice",
+      distinctTopicsMastered: 0,
+      currentTierMin: 0,
+      nextLevel: null,
+      progressPercentage: 0,
+      remainingTopicsToNextLevel: 1,
+    },
+    globalRank: rawProfile.globalRank ?? null,
+    globalRating: rawProfile.globalRating ?? 1200,
+    globalProvisional: rawProfile.globalProvisional ?? true,
+    totalBattles: rawProfile.totalBattles ?? 0,
+    wins: rawProfile.wins ?? 0,
+    losses: rawProfile.losses ?? 0,
+    draws: rawProfile.draws ?? 0,
+    winRate: rawProfile.winRate ?? 0,
+    currentWinStreak: rawProfile.currentWinStreak ?? 0,
+    bestWinStreak: rawProfile.bestWinStreak ?? 0,
+    avgAccuracy: rawProfile.avgAccuracy ?? 0,
+    avgResponseTimeMs: rawProfile.avgResponseTimeMs ?? 0,
+    subjectRankings: rawProfile.subjectRankings ?? [],
+    topicRankings: rawProfile.topicRankings ?? [],
+    ratingTrajectory: rawProfile.ratingTrajectory ?? [],
+    achievements: rawProfile.achievements ?? [],
+    nextMilestone: rawProfile.nextMilestone ?? null,
+    recentBattles: rawProfile.recentBattles ?? [],
+  };
+
+  const subjectsJson = subjectsRes?.ok
+    ? ((await subjectsRes.json()) as {
+        subjects?: Array<{ id: string; title: string; topics?: Array<{ id: string; title: string }> }>;
+      })
+    : { subjects: [] };
+  const subjects = (subjectsJson.subjects ?? []).map((s) => ({
+    id: s.id,
+    title: s.title,
+    topics: (s.topics ?? []).map((t) => ({ id: t.id, title: t.title })),
+  }));
 
   return (
     <div className="space-y-6">

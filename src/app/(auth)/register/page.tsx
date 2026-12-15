@@ -6,10 +6,8 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { signInWithCustomToken, signOut } from "firebase/auth";
 import { Eye, EyeOff, Loader2, ShieldCheck, UserPlus } from "lucide-react";
 import { registerSchema } from "@/lib/validation/schemas";
-import { getFirebaseClientAuth } from "@/lib/firebase/client";
 import { sanitizeRedirectPath } from "@/lib/security/redirect";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -41,48 +39,27 @@ function RegisterForm() {
 
   async function onSubmit(values: RegisterValues) {
     setServerError(null);
-    let accountCreated = false;
     try {
-      const res = await fetch("/api/auth/register", {
+      const res = await fetch("/api/auth/sign-up/email", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(values),
+        body: JSON.stringify({
+          name: values.fullName,
+          email: values.email.toLowerCase(),
+          password: values.password,
+        }),
       });
 
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setServerError(data.error ?? "Registration failed.");
+        setServerError(data.message ?? data.error ?? "Registration failed.");
         return;
       }
 
-      accountCreated = true;
-
-      if (data.customToken) {
-        const auth = getFirebaseClientAuth();
-        const cred = await signInWithCustomToken(auth, data.customToken);
-        const idToken = await cred.user.getIdToken(true);
-        const sessionRes = await fetch("/api/auth/session", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ idToken }),
-        });
-        if (!sessionRes.ok) {
-          await signOut(auth).catch(() => {});
-          router.replace("/login?registered=1");
-        } else {
-          queryClient.clear();
-          router.replace(sanitizeRedirectPath(nextPath, "/dashboard"));
-        }
-      } else {
-        router.replace("/login?registered=1");
-      }
+      queryClient.clear();
+      router.replace(sanitizeRedirectPath(nextPath, "/dashboard"));
       router.refresh();
     } catch {
-      if (accountCreated) {
-        router.replace("/login?registered=1");
-        router.refresh();
-        return;
-      }
       setServerError("Network error while creating your account. Please try again.");
     }
   }

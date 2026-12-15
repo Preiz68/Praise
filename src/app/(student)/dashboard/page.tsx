@@ -1,7 +1,6 @@
 import React from "react";
 import { requireActiveUser } from "@/modules/auth/server";
-import { getStudentDashboardAnalytics } from "@/modules/performance-analytics/service";
-import { getStudentDashboardArenaSummary } from "@/modules/arena/battle-service";
+import { serverApiFetch } from "@/lib/http/server-fetch";
 import { DashboardHeader } from "@/components/student/dashboard/DashboardHeader";
 import { ContinueLearningCard } from "@/components/student/dashboard/ContinueLearningCard";
 import { AcademicOverviewCard } from "@/components/student/dashboard/AcademicOverviewCard";
@@ -21,10 +20,68 @@ export default async function StudentDashboardPage() {
   const auth = await requireActiveUser();
   if (auth.errorResponse) return null;
 
-  const [data, arena] = await Promise.all([
-    getStudentDashboardAnalytics(auth.ctx.userId),
-    getStudentDashboardArenaSummary(auth.ctx.userId),
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const [dashRes, arenaRes] = await Promise.all([
+    serverApiFetch<any>("/api/student/dashboard"),
+    serverApiFetch<any>("/api/arena/overview"),
   ]);
+
+  const data = dashRes ?? {
+    overview: {
+      totalQuestionsAttempted: 0,
+      totalCorrect: 0,
+      totalIncorrect: 0,
+      overallAverage: 0,
+      totalCompletedAttempts: 0,
+      subjectsCount: 0,
+      totalTopics: 0,
+      completedTopics: 0,
+      masteredTopics: 0,
+      currentStreakDays: 0,
+      totalStudySeconds: 0,
+    },
+    recentAttempts: [],
+    recentUnlocks: [],
+    subjects: [],
+  };
+  const arena = {
+    profile: {
+      studentId: auth.ctx.userId,
+      displayName: auth.ctx.profile.full_name,
+      avatarUrl: null,
+      academicStatus: {
+        level: 1,
+        title: "Apprentice",
+        distinctTopicsMastered: data.overview.masteredTopics ?? 0,
+        currentTierMin: 0,
+        nextLevel: null,
+        progressPercentage: 0,
+        remainingTopicsToNextLevel: 1,
+      },
+      globalRating: arenaRes?.profile?.globalRating ?? 1200,
+      globalProvisional: arenaRes?.profile?.globalProvisional ?? true,
+      globalRank: null,
+      totalBattles: arenaRes?.profile?.totalBattles ?? 0,
+      wins: arenaRes?.profile?.wins ?? 0,
+      losses: arenaRes?.profile?.losses ?? 0,
+      draws: arenaRes?.profile?.draws ?? 0,
+      winRate: 0,
+      currentWinStreak: arenaRes?.profile?.currentWinStreak ?? 0,
+      bestWinStreak: arenaRes?.profile?.bestWinStreak ?? 0,
+      avgAccuracy: arenaRes?.profile?.avgAccuracy ?? 0,
+      avgResponseTimeMs: arenaRes?.profile?.avgResponseTimeMs ?? 0,
+      subjectRankings: [],
+      topicRankings: [],
+      ratingTrajectory: [],
+      achievements: [],
+      nextMilestone: null,
+      recentBattles: [],
+    },
+    activeBattlesCount: arenaRes?.activeBattles?.length ?? 0,
+    activeBattleId: arenaRes?.activeBattles?.[0]?.id ?? null,
+    pendingInvitesCount: 0,
+    incomingChallengesCount: 0,
+  };
 
   const { overview, recentAttempts, recentUnlocks, subjects } = data;
   const comp = arena.profile;

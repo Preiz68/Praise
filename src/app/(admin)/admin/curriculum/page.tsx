@@ -15,7 +15,13 @@ import {
   History,
   Loader2,
 } from "lucide-react";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -58,19 +64,25 @@ export default function AdminQuestionBankStudioPage() {
   // Selection & Editor
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [editorOpen, setEditorOpen] = useState(false);
-  const [editingQuestionId, setEditingQuestionId] = useState<string | null>(null);
+  const [editingQuestionId, setEditingQuestionId] = useState<string | null>(
+    null,
+  );
   const [moveModalOpen, setMoveModalOpen] = useState(false);
   const [moveTargetSetId, setMoveTargetSetId] = useState("");
   const [newSetTitle, setNewSetTitle] = useState("");
   const [deletingId, setDeletingId] = useState<string | null>(null);
-  const [feedback, setFeedback] = useState<{ type: "success" | "destructive"; text: string } | null>(
-    null
-  );
+  const [feedback, setFeedback] = useState<{
+    type: "success" | "destructive";
+    text: string;
+  } | null>(null);
 
   const subjectsQuery = useAdminSubjectsQuery(false);
   const allSetsQuery = useAdminQuestionSetsQuery(undefined);
   const topicsQuery = useAdminTopicsQuery(subjectId);
-  const questionSetsQuery = useAdminQuestionSetsQuery(topicId, Boolean(topicId));
+  const questionSetsQuery = useAdminQuestionSetsQuery(
+    topicId,
+    Boolean(topicId),
+  );
   const questionsQuery = useAdminQuestionsQuery({
     subjectId: subjectId || undefined,
     topicId: topicId || undefined,
@@ -89,19 +101,33 @@ export default function AdminQuestionBankStudioPage() {
   const updateSetMutation = useUpdateQuestionSetMutation();
 
   const subjects = subjectsQuery.data?.subjects ?? [];
-  const allSets = useMemo(() => allSetsQuery.data?.questionSets ?? [], [allSetsQuery.data]);
+  const allSets = useMemo(
+    () => allSetsQuery.data?.questionSets ?? [],
+    [allSetsQuery.data],
+  );
   const topics = subjectId ? (topicsQuery.data?.topics ?? []) : [];
   const questionSets = useMemo(
     () => (topicId ? (questionSetsQuery.data?.questionSets ?? []) : []),
-    [topicId, questionSetsQuery.data]
+    [topicId, questionSetsQuery.data],
   );
   const questions = questionsQuery.data?.questions ?? [];
   const totalQuestions = Number(questionsQuery.data?.total ?? 0);
   const loading = questionsQuery.isLoading;
 
   async function runBulkAction(
-    action: "move" | "set_difficulty" | "set_marks" | "set_status" | "duplicate" | "delete",
-    extra?: { targetQuestionSetId?: string; difficulty?: string; marks?: number; status?: string }
+    action:
+      | "move"
+      | "set_difficulty"
+      | "set_marks"
+      | "set_status"
+      | "duplicate"
+      | "delete",
+    extra?: {
+      targetQuestionSetId?: string;
+      difficulty?: string;
+      marks?: number;
+      status?: string;
+    },
   ) {
     if (selectedIds.size === 0) return;
     setFeedback(null);
@@ -119,11 +145,16 @@ export default function AdminQuestionBankStudioPage() {
         const parts: string[] = [];
         if (deletedCount > 0) parts.push(`Deleted ${deletedCount} question(s)`);
         if (archivedCount > 0) {
-          parts.push(`archived ${archivedCount} question(s) with existing student responses`);
+          parts.push(
+            `archived ${archivedCount} question(s) with existing student responses`,
+          );
         }
         setFeedback({
           type: "success",
-          text: parts.length > 0 ? `${parts.join(", ")}.` : `Updated ${data.affectedCount} question(s).`,
+          text:
+            parts.length > 0
+              ? `${parts.join(", ")}.`
+              : `Updated ${data.affectedCount} question(s).`,
         });
       } else {
         setFeedback({
@@ -183,7 +214,8 @@ export default function AdminQuestionBankStudioPage() {
     } catch (err) {
       setFeedback({
         type: "destructive",
-        text: err instanceof Error ? err.message : "Failed to create question set.",
+        text:
+          err instanceof Error ? err.message : "Failed to create question set.",
       });
     }
   }
@@ -195,7 +227,7 @@ export default function AdminQuestionBankStudioPage() {
 
   const targetSetForCreate = useMemo(
     () => questionSetId || questionSets[0]?.id || allSets[0]?.id || "",
-    [questionSetId, questionSets, allSets]
+    [questionSetId, questionSets, allSets],
   );
 
   return (
@@ -210,7 +242,8 @@ export default function AdminQuestionBankStudioPage() {
             Central Question Bank
           </h1>
           <p className="text-sm text-muted-foreground">
-            Navigate Subject → Topic → Question Set, search globally, edit, or bulk-import questions.
+            Navigate Subject → Topic → Question Set, search globally, edit, or
+            bulk-import questions.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -253,7 +286,9 @@ export default function AdminQuestionBankStudioPage() {
         {activeTopic && (
           <>
             <ChevronRight className="h-3.5 w-3.5 text-muted-foreground" />
-            <span className="font-medium text-foreground">{activeTopic.title}</span>
+            <span className="font-medium text-foreground">
+              {activeTopic.title}
+            </span>
           </>
         )}
         {activeSet && (
@@ -263,7 +298,9 @@ export default function AdminQuestionBankStudioPage() {
             <Badge variant={activeSet.is_published ? "success" : "warning"}>
               {activeSet.is_published ? "Set Published" : "Set Unpublished"}
             </Badge>
-            {!activeSet.is_active && <Badge variant="secondary">Inactive</Badge>}
+            {!activeSet.is_active && (
+              <Badge variant="secondary">Inactive</Badge>
+            )}
             <Button
               size="sm"
               variant={activeSet.is_published ? "outline" : "default"}
@@ -285,7 +322,10 @@ export default function AdminQuestionBankStudioPage() {
                 } catch (err) {
                   setFeedback({
                     type: "destructive",
-                    text: err instanceof Error ? err.message : "Failed to update question set.",
+                    text:
+                      err instanceof Error
+                        ? err.message
+                        : "Failed to update question set.",
                   });
                 }
               }}
@@ -436,7 +476,10 @@ export default function AdminQuestionBankStudioPage() {
           </div>
 
           {topicId && (
-            <form onSubmit={createQuickSet} className="flex flex-wrap gap-2 pt-1 border-t border-border/60">
+            <form
+              onSubmit={createQuickSet}
+              className="flex flex-wrap gap-2 pt-1 border-t border-border/60"
+            >
               <Input
                 placeholder="New question set title in selected topic..."
                 value={newSetTitle}
@@ -455,15 +498,23 @@ export default function AdminQuestionBankStudioPage() {
       {selectedIds.size > 0 && (
         <Card className="border-primary/40 bg-accent/40">
           <CardContent className="flex flex-wrap items-center justify-between gap-2 p-3 text-xs">
-            <span className="font-semibold">{selectedIds.size} question(s) selected</span>
+            <span className="font-semibold">
+              {selectedIds.size} question(s) selected
+            </span>
             <div className="flex flex-wrap gap-1.5">
-              <Button size="sm" variant="outline" onClick={() => setMoveModalOpen(true)}>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setMoveModalOpen(true)}
+              >
                 Move Set
               </Button>
               <Button
                 size="sm"
                 variant="outline"
-                onClick={() => runBulkAction("set_status", { status: "published" })}
+                onClick={() =>
+                  runBulkAction("set_status", { status: "published" })
+                }
               >
                 Publish
               </Button>
@@ -477,14 +528,24 @@ export default function AdminQuestionBankStudioPage() {
               <Button
                 size="sm"
                 variant="outline"
-                onClick={() => runBulkAction("set_status", { status: "archived" })}
+                onClick={() =>
+                  runBulkAction("set_status", { status: "archived" })
+                }
               >
                 Archive
               </Button>
-              <Button size="sm" variant="outline" onClick={() => runBulkAction("duplicate")}>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => runBulkAction("duplicate")}
+              >
                 Duplicate
               </Button>
-              <Button size="sm" variant="destructive" onClick={() => runBulkAction("delete")}>
+              <Button
+                size="sm"
+                variant="destructive"
+                onClick={() => runBulkAction("delete")}
+              >
                 Delete
               </Button>
             </div>
@@ -514,7 +575,9 @@ export default function AdminQuestionBankStudioPage() {
                   }
                 }}
               >
-                {selectedIds.size === questions.length ? "Deselect Page" : "Select Page"}
+                {selectedIds.size === questions.length
+                  ? "Deselect Page"
+                  : "Select Page"}
               </Button>
             )}
           </div>
@@ -522,7 +585,8 @@ export default function AdminQuestionBankStudioPage() {
         <CardContent className="space-y-2.5">
           {loading ? (
             <div className="flex items-center justify-center py-14 text-sm text-muted-foreground gap-2">
-              <Loader2 className="h-4 w-4 animate-spin" /> Loading question bank...
+              <Loader2 className="h-4 w-4 animate-spin" /> Loading question
+              bank...
             </div>
           ) : questions.length === 0 ? (
             <EmptyState
@@ -583,27 +647,33 @@ export default function AdminQuestionBankStudioPage() {
                       >
                         {q.status.replace("_", " ")}
                       </Badge>
-                      {q.status === "published" && q.student_visible === false && (
-                        <Badge variant="warning">
-                          Hidden:{" "}
-                          {!q.subject_is_published
-                            ? "Subject unpublished"
-                            : !q.topic_is_published
-                              ? "Topic unpublished"
-                              : !q.question_set_is_published
-                                ? "Set unpublished"
-                                : "Set inactive"}
-                        </Badge>
-                      )}
+                      {q.status === "published" &&
+                        q.student_visible === false && (
+                          <Badge variant="warning">
+                            Hidden:{" "}
+                            {!q.subject_is_published
+                              ? "Subject unpublished"
+                              : !q.topic_is_published
+                                ? "Topic unpublished"
+                                : !q.question_set_is_published
+                                  ? "Set unpublished"
+                                  : "Set inactive"}
+                          </Badge>
+                        )}
                       {(q.subject_title || q.topic_title) && (
                         <span className="text-[11px] text-muted-foreground">
-                          {q.subject_title ?? "Subject"} → {q.topic_title ?? "Topic"}
-                          {q.question_set_title ? ` → ${q.question_set_title}` : ""}
+                          {q.subject_title ?? "Subject"} →{" "}
+                          {q.topic_title ?? "Topic"}
+                          {q.question_set_title
+                            ? ` → ${q.question_set_title}`
+                            : ""}
                         </span>
                       )}
                     </div>
                     <div className="text-sm text-foreground">
-                      <MathText text={q.prompt_markdown} />
+                      <MathText text={q.prompt_markdown} />{" "}
+                      "napi_7ofq0qxr62wc6yobt53mryqtxqyz78h8dd7cs0a5z8hg0b65f28qwuyfozjc4cdl"
+                      | neon profile create DEFAULT --api-key -
                     </div>
                   </div>
                 </div>
@@ -682,7 +752,8 @@ export default function AdminQuestionBankStudioPage() {
           <DialogHeader>
             <DialogTitle>Move Selected Questions</DialogTitle>
             <DialogDescription>
-              Choose the destination Question Set for {selectedIds.size} selected question(s).
+              Choose the destination Question Set for {selectedIds.size}{" "}
+              selected question(s).
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
@@ -704,7 +775,9 @@ export default function AdminQuestionBankStudioPage() {
               <Button
                 disabled={!moveTargetSetId}
                 onClick={() =>
-                  runBulkAction("move", { targetQuestionSetId: moveTargetSetId })
+                  runBulkAction("move", {
+                    targetQuestionSetId: moveTargetSetId,
+                  })
                 }
               >
                 Move Questions

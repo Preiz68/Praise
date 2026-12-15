@@ -11,7 +11,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { requireActiveUser } from "@/modules/auth/server";
-import { getStudentCurriculumWithProgress } from "@/modules/assessment-engine/service";
+import { serverApiFetch } from "@/lib/http/server-fetch";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -19,7 +19,7 @@ import { Progress } from "@/components/ui/progress";
 import { EmptyState } from "@/components/ui/empty-state";
 import { cn } from "@/lib/utils/cn";
 import { formatDuration, formatPercent } from "@/lib/utils/format";
-import type { TopicState } from "@/types/domain";
+import type { StudentTopicSummary, TopicState } from "@/types/domain";
 
 const STATE_BADGE: Record<
   TopicState,
@@ -36,7 +36,22 @@ export default async function StudentSubjectsPage() {
   const auth = await requireActiveUser();
   if (auth.errorResponse) return null;
 
-  const subjects = await getStudentCurriculumWithProgress(auth.ctx.userId);
+  const res = await serverApiFetch<{
+    subjects: Array<{
+      id: string;
+      title: string;
+      description: string;
+      topicsCount: number;
+      masteredCount: number;
+      unlockedCount: number;
+      topics: StudentTopicSummary[];
+    }>;
+  }>("/api/student/subjects");
+  const subjects = (res?.subjects ?? []).map((s) => ({
+    ...s,
+    totalTopics: s.topicsCount,
+    masteredTopics: s.masteredCount,
+  }));
 
   return (
     <div className="space-y-7">

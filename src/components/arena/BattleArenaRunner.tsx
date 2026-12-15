@@ -4,7 +4,6 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { doc, onSnapshot } from "firebase/firestore";
 import { motion, AnimatePresence } from "motion/react";
 import {
   Swords,
@@ -26,7 +25,6 @@ import {
   RotateCcw,
 } from "lucide-react";
 import { apiFetch, ApiClientError } from "@/lib/http/client";
-import { getFirebaseClientDb } from "@/lib/firebase/client";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -610,23 +608,22 @@ export function BattleArenaRunner({
     },
   });
 
-  // Firestore realtime listener (best effort) — triggers immediate REST re-sync on change.
+  // Server-Sent Events (SSE) realtime listener — triggers immediate REST re-sync on change.
   useEffect(() => {
-    let unsub: (() => void) | undefined;
+    if (typeof EventSource === "undefined") return;
+    let source: EventSource | undefined;
     try {
-      unsub = onSnapshot(
-        doc(getFirebaseClientDb(), "battle_live_states", battleId),
-        () => {
-          void qc.invalidateQueries({ queryKey: ["arena", "battle", battleId] });
-        },
-        () => {
-          /* Permission or connectivity errors fall back to REST polling */
-        }
-      );
+      source = new EventSource(`/api/arena/battles/${encodeURIComponent(battleId)}/stream`);
+      source.onmessage = () => {
+        void qc.invalidateQueries({ queryKey: ["arena", "battle", battleId] });
+      };
+      source.onerror = () => {
+        /* Connectivity errors fall back to REST polling */
+      };
     } catch {
-      unsub = undefined;
+      source = undefined;
     }
-    return () => unsub?.();
+    return () => source?.close();
   }, [battleId, qc]);
 
   // Server-anchored ticking clock

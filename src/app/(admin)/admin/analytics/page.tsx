@@ -1,7 +1,8 @@
 import React from "react";
 import { Download, BarChart3, Users, Unlock } from "lucide-react";
 import { requireAdmin } from "@/modules/auth/server";
-import { getAdminOverviewAnalytics } from "@/modules/performance-analytics/service";
+import { serverApiFetch } from "@/lib/http/server-fetch";
+import type { AdminOverviewDTO } from "@/hooks/queries/useAdminQueries";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -15,7 +16,21 @@ export default async function AdminAnalyticsPage() {
   const auth = await requireAdmin();
   if (auth.errorResponse) return null;
 
-  const data = await getAdminOverviewAnalytics();
+  const data = (await serverApiFetch<AdminOverviewDTO>("/api/admin/overview")) ?? {
+    kpis: {
+      totalStudents: 0,
+      activeStudents: 0,
+      totalSubjects: 0,
+      totalTopics: 0,
+      totalQuestions: 0,
+      totalCompletedAttempts: 0,
+      overallPerformance: null,
+    },
+    strugglingTopics: [],
+    inactiveStudents: [],
+    recentAttempts: [],
+    recentUnlocks: [],
+  };
 
   return (
     <div className="space-y-7">
