@@ -56,8 +56,10 @@ function loadEnv() {
 
   const parsed = envSchema.safeParse(raw);
   if (!parsed.success) {
-    console.error("Invalid backend environment configuration:", parsed.error.flatten().fieldErrors);
-    throw new Error("Invalid backend environment configuration");
+    const fieldErrors = parsed.error.flatten().fieldErrors;
+    console.error("Invalid backend environment configuration:", fieldErrors);
+    const badKeys = Object.keys(fieldErrors).join(", ");
+    throw new Error(`Invalid backend environment configuration (${badKeys})`);
   }
   return parsed.data;
 }
