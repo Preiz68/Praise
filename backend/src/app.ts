@@ -79,6 +79,9 @@ export function createApp() {
   app.use(express.urlencoded({ extended: true, limit: "2mb" }));
 
   // Public & authenticated core routes
+  app.get("/", (_req, res) => {
+    res.json({ ok: true, service: "praevail-backend", health: "/api/health" });
+  });
   app.use("/api/health", healthRouter);
   app.use("/api/profile", profileRouter);
   app.use("/api/activity", activityRouter);
