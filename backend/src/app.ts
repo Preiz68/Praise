@@ -38,8 +38,13 @@ export function createApp() {
   app.disable("x-powered-by");
 
   app.use(requestIdMiddleware);
+  const helmetFn =
+    (helmet as unknown as { default?: (opts?: Record<string, unknown>) => express.RequestHandler })
+      .default ??
+    (helmet as unknown as (opts?: Record<string, unknown>) => express.RequestHandler);
+
   app.use(
-    helmet({
+    helmetFn({
       crossOriginResourcePolicy: { policy: "cross-origin" },
     })
   );
