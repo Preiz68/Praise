@@ -331,9 +331,90 @@ export const adminSyncOverviewRouter = Router();
 adminSyncOverviewRouter.use(requireAdmin);
 
 adminSyncOverviewRouter.get("/", async (_req, res) => {
-  const [recentOps, ackCount] = await Promise.all([
-    prisma.syncOperation.findMany({ orderBy: { createdAt: "desc" }, take: 50 }),
-    prisma.studentSyncAcknowledgment.count(),
+  const [curriculumSets, practiceSets, acks] = await Promise.all([
+    prisma.questionSet.findMany({
+      where: { isArchived: false },
+      orderBy: { updatedAt: "desc" },
+    }),
+    prisma.practiceQuestionSet.findMany({
+      orderBy: { updatedAt: "desc" },
+    }),
+    prisma.studentSyncAcknowledgment.findMany(),
   ]);
-  res.json({ recentOperations: recentOps, totalAcknowledgments: ackCount });
+
+  const acksByKey = new Map<string, { students: Set<string>; latest: Date | null }>();
+  for (const a of acks) {
+    const key = `${a.kind}:${a.setId}`;
+    const entry = acksByKey.get(key) ?? { students: new Set<string>(), latest: null };
+    entry.students.add(a.studentId);
+    if (!entry.latest || a.ackedAt > entry.latest) entry.latest = a.ackedAt;
+    acksByKey.set(key, entry);
+  }
+
+  const sets = [
+    ...curriculumSets.map((s) => {
+      const ack = acksByKey.get(`curriculum:${s.id}`);
+      return {
+        id: s.id,
+        kind: "curriculum" as const,
+        title: s.title,
+        isPublished: s.isPublished,
+        isWithdrawn: s.isWithdrawn,
+        version: s.version,
+        offlinePolicy: s.offlinePolicy,
+        syncedStudentsCount: ack?.students.size ?? 0,
+        latestSyncedAt: ack?.latest?.toISOString() ?? null,
+        updatedAt: s.updatedAt.toISOString(),
+      };
+    }),
+    ...practiceSets.map((s) => {
+      const ack = acksByKey.get(`practice:${s.id}`);
+      return {
+        id: s.id,
+        kind: "practice" as const,
+        title: s.title,
+        isPublished: s.isPublished,
+        isWithdrawn: s.isWithdrawn,
+        version: s.version,
+        offlinePolicy: s.offlinePolicy,
+        syncedStudentsCount: ack?.students.size ?? 0,
+        latestSyncedAt: ack?.latest?.toISOString() ?? null,
+        updatedAt: s.updatedAt.toISOString(),
+      };
+    }),
+  ];
+
+  res.json({ sets });
+});
+
+adminSyncOverviewRouter.patch("/", async (req, res) => {
+  const { setId, kind, offlinePolicy, isWithdrawn, bumpVersion } = req.body as {
+    setId: string;
+    kind: "curriculum" | "practice";
+    offlinePolicy?: "disabled" | "practice_only" | "offline_assessment";
+    isWithdrawn?: boolean;
+    bumpVersion?: boolean;
+  };
+
+  if (kind === "practice") {
+    await prisma.practiceQuestionSet.update({
+      where: { id: setId },
+      data: {
+        ...(offlinePolicy !== undefined ? { offlinePolicy } : {}),
+        ...(isWithdrawn !== undefined ? { isWithdrawn } : {}),
+        ...(bumpVersion ? { version: { increment: 1 } } : {}),
+      },
+    });
+  } else {
+    await prisma.questionSet.update({
+      where: { id: setId },
+      data: {
+        ...(offlinePolicy !== undefined ? { offlinePolicy } : {}),
+        ...(isWithdrawn !== undefined ? { isWithdrawn } : {}),
+        ...(bumpVersion ? { version: { increment: 1 } } : {}),
+      },
+    });
+  }
+
+  res.json({ ok: true });
 });

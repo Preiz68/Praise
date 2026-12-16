@@ -59,7 +59,7 @@ export default function AppError({
           <CardTitle>Something went wrong</CardTitle>
           <CardDescription>
             A server error occurred while loading this page. Check your deployment environment
-            variables and Firestore configuration, then try again.
+            variables and backend connection, then try again.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">

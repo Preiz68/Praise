@@ -1,12 +1,27 @@
-import { auth, setOnResetPasswordGenerated } from "../src/config/auth.js";
-import { getTrustedOrigins } from "../src/config/env.js";
-import { prisma, disconnectPrisma } from "../src/database/prisma.js";
+const frontendArg = process.argv[2]?.trim();
+const backendArg = process.argv[3]?.trim();
+
+if (backendArg && backendArg.startsWith("http")) {
+  process.env.BETTER_AUTH_URL = backendArg.replace(/\/+$/, "");
+}
+
+if (frontendArg && frontendArg.startsWith("http")) {
+  const existing = process.env.FRONTEND_URL ?? "";
+  const cleanFrontend = frontendArg.replace(/\/+$/, "");
+  process.env.FRONTEND_URL = existing ? `${cleanFrontend},${existing}` : cleanFrontend;
+}
 
 async function main() {
-  const frontendUrl = getTrustedOrigins()[0] ?? "http://localhost:3000";
-  const redirectTo = `${frontendUrl.replace(/\/+$/, "")}/reset-password`;
+  const { auth, setOnResetPasswordGenerated } = await import("../src/config/auth.js");
+  const { getTrustedOrigins } = await import("../src/config/env.js");
+  const { prisma, disconnectPrisma } = await import("../src/database/prisma.js");
 
-  // Find all users who do NOT have a credential password set yet (migrated Firebase accounts)
+  const frontendUrl =
+    frontendArg && frontendArg.startsWith("http")
+      ? frontendArg.replace(/\/+$/, "")
+      : (getTrustedOrigins()[0] ?? "http://localhost:3000");
+  const redirectTo = `${frontendUrl}/reset-password`;
+
   const users = await prisma.user.findMany({
     where: { isActive: true },
     include: { accounts: { where: { providerId: "credential" } } },
@@ -32,7 +47,6 @@ async function main() {
   console.log(`Triggering password resets for ${migratedUsers.length} migrated account(s)...\n`);
 
   for (const user of migratedUsers) {
-    // Ensure a credential Account row exists so Better Auth's resetPassword can update it
     if (user.accounts.length === 0) {
       await prisma.account.create({
         data: {
@@ -60,19 +74,18 @@ async function main() {
     console.log(`  -> ${item.url}\n`);
   }
 
-  if (process.env.RESEND_API_KEY) {
-    console.log("Reset emails were also dispatched via Resend.");
+  if (process.env.SMTP_USER && process.env.SMTP_PASS) {
+    console.log("Reset emails were dispatched via SMTP.");
+  } else if (process.env.RESEND_API_KEY) {
+    console.log("Reset emails were dispatched via Resend.");
   } else {
-    console.log(
-      "Note: RESEND_API_KEY is not set, so emails were not sent automatically. Share the links above with your users."
-    );
+    console.log("Note: No SMTP/Resend configured, so emails were not sent automatically.");
   }
 
   await disconnectPrisma();
 }
 
-main().catch(async (err) => {
+main().catch((err) => {
   console.error(err);
-  await disconnectPrisma();
   process.exit(1);
 });
