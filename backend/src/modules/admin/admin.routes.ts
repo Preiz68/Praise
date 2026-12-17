@@ -24,6 +24,8 @@ adminRouter.get("/overview", async (_req, res) => {
     recentUnlocks,
     inactiveUsers,
     topicProgress,
+    activeQuizBatches,
+    pendingIntegrityReviews,
   ] = await Promise.all([
     prisma.user.count({ where: { role: "student" } }),
     prisma.user.count({ where: { role: "student", isActive: true } }),
@@ -63,6 +65,12 @@ adminRouter.get("/overview", async (_req, res) => {
       include: {
         topic: { include: { subject: { select: { title: true } } } },
       },
+    }),
+    prisma.quizBatch.count({
+      where: { status: { in: ["AVAILABLE", "IN_PROGRESS", "SCHEDULED"] } },
+    }),
+    prisma.assessmentIntegrityReview.count({
+      where: { reviewStatus: "PENDING_INTEGRITY_REVIEW" },
     }),
   ]);
 
@@ -105,6 +113,8 @@ adminRouter.get("/overview", async (_req, res) => {
       totalTopics,
       totalQuestions,
       totalCompletedAttempts,
+      activeQuizBatches,
+      pendingIntegrityReviews,
       overallPerformance:
         avgAgg._avg.scorePercentage !== null
           ? Math.round(avgAgg._avg.scorePercentage * 100) / 100

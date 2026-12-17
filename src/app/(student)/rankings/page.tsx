@@ -1,8 +1,8 @@
 import React from "react";
 import Link from "next/link";
 import { Trophy, TrendingUp, Swords, Crown, ArrowRight } from "lucide-react";
-import { cookies } from "next/headers";
 import { requireActiveUser } from "@/modules/auth/server";
+import { serverApiFetch } from "@/lib/http/server-fetch";
 import type { CompetitiveProfileDTO } from "@/types/arena";
 import { LeaderboardsPanel } from "@/components/arena/LeaderboardsPanel";
 import { UnifiedLeaderboardPanel } from "@/components/ranking/UnifiedLeaderboardPanel";
@@ -17,29 +17,16 @@ export default async function StudentRankingsPage() {
   const auth = await requireActiveUser();
   if (auth.errorResponse) return null;
 
-  const cookieStore = await cookies();
-  const cookieHeader = cookieStore
-    .getAll()
-    .map((c) => `${c.name}=${c.value}`)
-    .join("; ");
-  const backendUrl = (
-    process.env.BACKEND_API_URL ||
-    process.env.NEXT_PUBLIC_API_URL ||
-    "http://localhost:4000"
-  ).replace(/\/+$/, "");
-
-  const [profileRes, subjectsRes] = await Promise.all([
-    fetch(`${backendUrl}/api/arena/profile/${encodeURIComponent(auth.ctx.userId)}`, {
-      headers: { cookie: cookieHeader },
-      cache: "no-store",
-    }).catch(() => null),
-    fetch(`${backendUrl}/api/student/subjects`, {
-      headers: { cookie: cookieHeader },
-      cache: "no-store",
-    }).catch(() => null),
+  const [rawProfileData, subjectsData] = await Promise.all([
+    serverApiFetch<Partial<CompetitiveProfileDTO>>(
+      `/api/arena/profile/${encodeURIComponent(auth.ctx.userId)}`
+    ),
+    serverApiFetch<{
+      subjects?: Array<{ id: string; title: string; topics?: Array<{ id: string; title: string }> }>;
+    }>("/api/student/subjects"),
   ]);
 
-  const rawProfile = profileRes?.ok ? ((await profileRes.json()) as Partial<CompetitiveProfileDTO>) : {};
+  const rawProfile = rawProfileData ?? {};
   const profile: CompetitiveProfileDTO = {
     studentId: auth.ctx.userId,
     displayName: rawProfile.displayName ?? auth.ctx.profile.full_name,
@@ -73,11 +60,7 @@ export default async function StudentRankingsPage() {
     recentBattles: rawProfile.recentBattles ?? [],
   };
 
-  const subjectsJson = subjectsRes?.ok
-    ? ((await subjectsRes.json()) as {
-        subjects?: Array<{ id: string; title: string; topics?: Array<{ id: string; title: string }> }>;
-      })
-    : { subjects: [] };
+  const subjectsJson = subjectsData ?? { subjects: [] };
   const subjects = (subjectsJson.subjects ?? []).map((s) => ({
     id: s.id,
     title: s.title,

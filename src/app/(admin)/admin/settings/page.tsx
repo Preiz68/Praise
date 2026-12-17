@@ -137,7 +137,7 @@ export default function AdminSettingsPage() {
             </Badge>
           </div>
           <CardDescription>
-            Core academic integrity rules are enforced in Firestore security rules and server
+            Core academic integrity rules are enforced in Neon PostgreSQL and server
             endpoints.
           </CardDescription>
         </CardHeader>

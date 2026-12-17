@@ -58,6 +58,7 @@ function LoginForm() {
     try {
       const signInRes = await fetch("/api/auth/sign-in/email", {
         method: "POST",
+        credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           email: values.email.toLowerCase(),
@@ -73,7 +74,10 @@ function LoginForm() {
         return;
       }
 
-      const profileRes = await fetch("/api/profile", { cache: "no-store" });
+      const profileRes = await fetch("/api/profile", {
+        cache: "no-store",
+        credentials: "include",
+      });
       const profileData = await profileRes.json().catch(() => ({}));
       if (!profileRes.ok) {
         if (profileData.code === "ACCOUNT_INACTIVE") {

@@ -126,11 +126,11 @@ practiceRouter.post(
         options: (optionOrders[q.id] ?? [])
           .map((oid) => q.options.find((o) => o.id === oid))
           .filter((o): o is NonNullable<typeof o> => Boolean(o))
-          .map((o) => ({
+          .map((o, idx) => ({
             id: o.id,
-            option_label: o.optionLabel,
+            option_label: idx < 26 ? String.fromCharCode(65 + idx) : String(idx + 1),
             option_text: o.optionText,
-            display_order: o.displayOrder,
+            display_order: idx + 1,
           })),
         images: [],
       })),

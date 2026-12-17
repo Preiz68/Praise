@@ -39,7 +39,7 @@ export default async function HomePage() {
       redirectDestination = auth.profile.role === "admin" ? "/admin" : "/dashboard";
     }
   } catch {
-    // Allow public landing render if Firebase env is not yet configured
+    // Allow public landing render if backend session is unavailable
   }
 
   if (redirectDestination) {

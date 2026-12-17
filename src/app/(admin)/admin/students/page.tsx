@@ -163,8 +163,94 @@ export default function AdminStudentsPage() {
               description="Try adjusting your search query or status filter."
             />
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
+            <>
+              {/* Mobile Card List */}
+              <div className="space-y-3 md:hidden">
+                {students.map((s) => (
+                  <div
+                    key={s.id}
+                    className="rounded-xl border border-border bg-background/50 p-3.5 space-y-3"
+                  >
+                    <div className="flex items-start justify-between gap-2.5">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary">
+                          {getInitials(s.full_name)}
+                        </div>
+                        <div className="min-w-0">
+                          <p className="truncate font-semibold text-foreground">{s.full_name}</p>
+                          <p className="truncate text-xs text-muted-foreground">{s.email}</p>
+                        </div>
+                      </div>
+                      <Badge
+                        variant={s.is_active ? "success" : "destructive"}
+                        className="shrink-0"
+                      >
+                        {s.is_active ? "Active" : "Deactivated"}
+                      </Badge>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-2 rounded-lg bg-secondary/50 px-3 py-2 text-xs tabular-nums">
+                      <div>
+                        <p className="text-[10px] text-muted-foreground">Mastered</p>
+                        <p className="font-semibold text-foreground">{s.masteredTopicsCount}</p>
+                      </div>
+                      <div>
+                        <p className="text-[10px] text-muted-foreground">Latest Avg</p>
+                        <p className="font-semibold text-foreground">
+                          {formatPercent(s.latestAverageScore)}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[10px] text-muted-foreground">Study Time</p>
+                        <p className="font-semibold text-foreground">
+                          {formatDuration(s.totalStudySeconds)}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="flex-1"
+                        onClick={() => inspectStudent(s.id)}
+                      >
+                        <Eye className="h-3.5 w-3.5" />
+                        Inspect
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant={s.is_active ? "ghost" : "secondary"}
+                        disabled={togglingId === s.id}
+                        onClick={() => toggleStatus(s)}
+                      >
+                        {togglingId === s.id ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : s.is_active ? (
+                          <UserX className="h-3.5 w-3.5" />
+                        ) : (
+                          <UserCheck className="h-3.5 w-3.5" />
+                        )}
+                        {s.is_active ? "Deactivate" : "Activate"}
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="text-destructive hover:text-destructive"
+                        disabled={deleteMutation.isPending}
+                        onClick={() => setDeleteTarget(s)}
+                        aria-label={`Delete ${s.full_name}`}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Desktop Table */}
+              <div className="hidden md:block overflow-x-auto">
+                <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b border-border text-left text-xs font-semibold uppercase tracking-[0.04em] text-muted-foreground">
                     <th className="pb-3 pr-4">Student</th>
@@ -238,7 +324,8 @@ export default function AdminStudentsPage() {
                   ))}
                 </tbody>
               </table>
-            </div>
+              </div>
+            </>
           )}
         </CardContent>
       </Card>

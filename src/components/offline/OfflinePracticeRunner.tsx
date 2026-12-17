@@ -36,6 +36,7 @@ import { flushSyncQueue } from "@/lib/offline/sync-engine";
 import { gradeQuestionsLocally } from "@/lib/offline/local-grader";
 import { requestSwBackgroundSync } from "@/lib/pwa/sw-bridge";
 import { formatPercent } from "@/lib/utils/format";
+import { shuffleMcqOptions } from "@/lib/utils/shuffle";
 import type { SanitizedQuestionDTO, SubmittedAnswerPayload } from "@/types/domain";
 import type {
   OfflinePracticeSessionRecord,
@@ -45,7 +46,15 @@ import type {
   OfflineTopicRecord,
 } from "@/types/offline";
 
-function toSanitizedDto(q: OfflineQuestionRecord, displayIndex: number): SanitizedQuestionDTO {
+function toSanitizedDto(
+  q: OfflineQuestionRecord,
+  displayIndex: number,
+  seed?: string
+): SanitizedQuestionDTO {
+  const options =
+    (q.questionType === "mcq" || q.questionType === "multiple_select") && seed
+      ? shuffleMcqOptions(q.options, seed)
+      : q.options;
   return {
     id: q.id,
     question_type: q.questionType,
@@ -53,7 +62,7 @@ function toSanitizedDto(q: OfflineQuestionRecord, displayIndex: number): Sanitiz
     difficulty: q.difficulty,
     display_order: displayIndex + 1,
     marks: q.marks,
-    options: q.options,
+    options,
     images: q.images,
     requires_unit: q.requiresUnit,
     max_length: q.maxLength,
@@ -367,7 +376,7 @@ export function OfflinePracticeRunner() {
 
   if (activeSession && activeSession.status === "in_progress" && activeQuestions[currentIndex]) {
     const q = activeQuestions[currentIndex]!;
-    const dto = toSanitizedDto(q, currentIndex);
+    const dto = toSanitizedDto(q, currentIndex, `${activeSession.sessionId}:${q.id}`);
     const answeredCount = activeQuestions.filter((item) => Boolean(activeSession.answers[item.id])).length;
 
     return (

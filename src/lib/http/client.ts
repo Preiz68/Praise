@@ -12,11 +12,14 @@ export class ApiClientError extends Error {
   }
 }
 
+let isRedirectingToAuth = false;
+
 export async function apiFetch<T>(input: string, init?: RequestInit): Promise<T> {
   let res: Response;
   try {
     res = await fetch(input, {
       cache: init?.cache ?? "no-store",
+      credentials: init?.credentials ?? "include",
       ...init,
       headers: {
         ...(init?.body && !(init.body instanceof FormData)
@@ -52,10 +55,12 @@ export async function apiFetch<T>(input: string, init?: RequestInit): Promise<T>
     // Automatically route expired/revoked/deactivated sessions back to login via cookie cleanup
     if (
       typeof window !== "undefined" &&
+      !isRedirectingToAuth &&
       !window.location.pathname.startsWith("/login") &&
       !window.location.pathname.startsWith("/register") &&
       (res.status === 401 || (res.status === 403 && code === "ACCOUNT_INACTIVE"))
     ) {
+      isRedirectingToAuth = true;
       const reason = code === "ACCOUNT_INACTIVE" ? "account_inactive" : "session_expired";
       const next = `${window.location.pathname}${window.location.search}`;
       window.location.assign(

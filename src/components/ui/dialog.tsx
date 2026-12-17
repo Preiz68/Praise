@@ -19,7 +19,7 @@ export function DialogContent({
       <RadixDialog.Overlay className="mg-dialog-overlay fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-[2px]" />
       <RadixDialog.Content
         className={cn(
-          "mg-dialog-content fixed left-1/2 top-1/2 z-50 w-[94vw] max-w-2xl max-h-[88vh] overflow-y-auto -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-border bg-card p-6 shadow-[var(--shadow-floating)] focus:outline-none",
+          "mg-dialog-content fixed left-1/2 top-1/2 z-50 w-[calc(100vw-1.5rem)] sm:w-[94vw] max-w-2xl max-h-[88dvh] overflow-y-auto -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-border bg-card p-4 sm:p-6 shadow-[var(--shadow-floating)] focus:outline-none",
           className
         )}
         {...props}

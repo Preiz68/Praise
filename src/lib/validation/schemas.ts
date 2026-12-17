@@ -7,7 +7,7 @@ export const docIdSchema = z
   .max(128)
   .regex(/^[a-zA-Z0-9_-]+$/, "Invalid identifier");
 
-/** @deprecated Prefer `docIdSchema` for Firestore/platform identifiers */
+/** @deprecated Prefer `docIdSchema` for platform identifiers */
 export const uuidSchema = docIdSchema;
 
 export const registerSchema = z.object({

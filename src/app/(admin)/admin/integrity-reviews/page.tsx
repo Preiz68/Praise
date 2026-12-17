@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ShieldAlert,
   CheckCircle2,
@@ -30,6 +31,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils/cn";
+import { apiFetch } from "@/lib/http/client";
 import type { IntegrityEventRecord } from "@/modules/assessment-security/integrity-log";
 import type {
   AdminNotificationRecord,
@@ -62,19 +64,11 @@ const STATUS_BADGE: Record<string, "warning" | "success" | "destructive" | "seco
 };
 
 export default function AdminIntegrityReviewsPage() {
-  const [reviews, setReviews] = useState<IntegrityReviewRecord[]>([]);
-  const [notifications, setNotifications] = useState<AdminNotificationRecord[]>([]);
-  const [unreadCount, setUnreadCount] = useState(0);
+  const queryClient = useQueryClient();
   const [statusFilter, setStatusFilter] = useState<string>("PENDING_INTEGRITY_REVIEW");
-  const [loading, setLoading] = useState(true);
 
   // Selected review case detail
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [detailLoading, setDetailLoading] = useState(false);
-  const [detailReview, setDetailReview] = useState<IntegrityReviewRecord | null>(null);
-  const [detailEvents, setDetailEvents] = useState<IntegrityEventRecord[]>([]);
-  const [detailAudits, setDetailAudits] = useState<AuditLogItem[]>([]);
-  const [monitoringSession, setMonitoringSession] = useState<Record<string, unknown> | null>(null);
 
   // Decision controls
   const [decisionNotes, setDecisionNotes] = useState("");
@@ -84,85 +78,71 @@ export default function AdminIntegrityReviewsPage() {
     null
   );
 
-  const loadList = useCallback(async () => {
-    setLoading(true);
-    try {
-      const [revRes, notifRes] = await Promise.all([
-        fetch(`/api/admin/integrity-reviews?status=${encodeURIComponent(statusFilter)}`),
-        fetch("/api/admin/notifications"),
-      ]);
-      const revData = await revRes.json();
-      const notifData = await notifRes.json();
-      const list = (revData.reviews ?? []) as IntegrityReviewRecord[];
-      setReviews(list);
-      setNotifications(notifData.notifications ?? []);
-      setUnreadCount(Number(notifData.unreadCount ?? 0));
-      if (list[0] && !selectedId) {
-        setSelectedId(list[0].id);
-      }
-    } finally {
-      setLoading(false);
-    }
-  }, [statusFilter, selectedId]);
-
-  useEffect(() => {
-    let active = true;
-    Promise.all([
-      fetch(`/api/admin/integrity-reviews?status=${encodeURIComponent(statusFilter)}`).then((r) =>
-        r.json()
+  const listQuery = useQuery({
+    queryKey: ["admin", "integrity-reviews", statusFilter],
+    queryFn: () =>
+      apiFetch<{ reviews?: IntegrityReviewRecord[] }>(
+        `/api/admin/integrity-reviews?status=${encodeURIComponent(statusFilter)}`
       ),
-      fetch("/api/admin/notifications").then((r) => r.json()),
-    ])
-      .then(([revData, notifData]) => {
-        if (!active) return;
-        const list = (revData.reviews ?? []) as IntegrityReviewRecord[];
-        setReviews(list);
-        setNotifications(notifData.notifications ?? []);
-        setUnreadCount(Number(notifData.unreadCount ?? 0));
-        if (list[0]) {
-          setSelectedId((prev) => (list.some((r) => r.id === prev) ? prev : list[0]!.id));
-        } else {
-          setSelectedId(null);
-        }
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [statusFilter]);
+  });
 
-  useEffect(() => {
-    if (!selectedId) return;
-    let active = true;
-    fetch(`/api/admin/integrity-reviews/${selectedId}`)
-      .then((r) => {
-        if (active) setDetailLoading(true);
-        return r.json();
-      })
-      .then((data) => {
-        if (!active) return;
-        setDetailReview(data.review ?? null);
-        setDetailEvents(data.events ?? []);
-        setDetailAudits(data.auditLogs ?? []);
-        setMonitoringSession(data.monitoringSession ?? null);
-      })
-      .finally(() => {
-        if (active) setDetailLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [selectedId]);
+  const notifsQuery = useQuery({
+    queryKey: ["admin", "notifications"],
+    queryFn: () =>
+      apiFetch<{ notifications?: AdminNotificationRecord[]; unreadCount?: number }>(
+        "/api/admin/notifications"
+      ),
+  });
+
+  const reviews = listQuery.data?.reviews ?? [];
+  const notifications = notifsQuery.data?.notifications ?? [];
+  const unreadCount = Number(notifsQuery.data?.unreadCount ?? 0);
+  const loading = listQuery.isLoading;
+
+  const activeSelectedId =
+    selectedId && reviews.some((r) => r.id === selectedId)
+      ? selectedId
+      : (reviews[0]?.id ?? null);
+
+  const detailQuery = useQuery({
+    queryKey: ["admin", "integrity-review-detail", activeSelectedId],
+    enabled: Boolean(activeSelectedId),
+    queryFn: () =>
+      apiFetch<{
+        review?: IntegrityReviewRecord | null;
+        events?: IntegrityEventRecord[];
+        auditLogs?: AuditLogItem[];
+        monitoringSession?: Record<string, unknown> | null;
+      }>(`/api/admin/integrity-reviews/${activeSelectedId}`),
+  });
+
+  const detailLoading = detailQuery.isLoading;
+  const detailReview = activeSelectedId ? (detailQuery.data?.review ?? null) : null;
+  const detailEvents = activeSelectedId ? (detailQuery.data?.events ?? []) : [];
+  const detailAudits = activeSelectedId ? (detailQuery.data?.auditLogs ?? []) : [];
+  const monitoringSession = activeSelectedId ? (detailQuery.data?.monitoringSession ?? null) : null;
+
+  async function refreshAll() {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["admin", "integrity-reviews"] }),
+      queryClient.invalidateQueries({ queryKey: ["admin", "notifications"] }),
+      queryClient.invalidateQueries({ queryKey: ["admin", "integrity-review-detail"] }),
+    ]);
+  }
 
   async function markNotificationRead(notificationId?: string) {
-    await fetch("/api/admin/notifications", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(notificationId ? { notificationId } : { markAllRead: true }),
-    });
-    await loadList();
+    try {
+      await apiFetch("/api/admin/notifications", {
+        method: "PATCH",
+        body: JSON.stringify(notificationId ? { notificationId } : { markAllRead: true }),
+      });
+      await queryClient.invalidateQueries({ queryKey: ["admin", "notifications"] });
+    } catch (err) {
+      setFeedback({
+        type: "destructive",
+        text: err instanceof Error ? err.message : "Failed to update notification.",
+      });
+    }
   }
 
   async function submitDecision(decision: "APPROVED" | "INVALIDATED" | "INCONCLUSIVE") {
@@ -170,19 +150,13 @@ export default function AdminIntegrityReviewsPage() {
     setSubmittingDecision(true);
     setFeedback(null);
     try {
-      const res = await fetch(`/api/admin/integrity-reviews/${detailReview.id}`, {
+      await apiFetch(`/api/admin/integrity-reviews/${detailReview.id}`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           decision,
           notes: decisionNotes.trim() || null,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setFeedback({ type: "destructive", text: data.error ?? "Failed to record decision." });
-        return;
-      }
       setInvalidateDialogOpen(false);
       setDecisionNotes("");
       setFeedback({
@@ -194,12 +168,12 @@ export default function AdminIntegrityReviewsPage() {
               ? "Attempt invalidated. Original score and evidence preserved in audit history."
               : "Case marked inconclusive. Progression remains held pending further review.",
       });
-      await loadList();
-      // Refresh detail
-      const dRes = await fetch(`/api/admin/integrity-reviews/${detailReview.id}`);
-      const dData = await dRes.json();
-      setDetailReview(dData.review ?? null);
-      setDetailAudits(dData.auditLogs ?? []);
+      await refreshAll();
+    } catch (err) {
+      setFeedback({
+        type: "destructive",
+        text: err instanceof Error ? err.message : "Failed to record decision.",
+      });
     } finally {
       setSubmittingDecision(false);
     }
@@ -332,7 +306,7 @@ export default function AdminIntegrityReviewsPage() {
                 onClick={() => setSelectedId(r.id)}
                 className={cn(
                   "w-full text-left rounded-xl border p-3.5 transition-all cursor-pointer space-y-1.5",
-                  selectedId === r.id
+                  activeSelectedId === r.id
                     ? "border-primary bg-accent/60 shadow-sm"
                     : "border-border bg-card hover:bg-secondary/40"
                 )}

@@ -2,7 +2,7 @@ import { Router } from "express";
 import { requireActiveUser, requireAdmin } from "../../middleware/auth.js";
 import { prisma } from "../../database/prisma.js";
 import { Errors } from "../../utils/errors.js";
-import { shuffleArray } from "../../utils/shuffle.js";
+import { shuffleArray, shuffleMcqOptions } from "../../utils/shuffle.js";
 import { validateSubmittedAnswerWithDetails } from "../../services/answer-verification.service.js";
 import { mapDbAcceptedAnswerToRecord } from "../curriculum/curriculum.service.js";
 import type { SubmittedAnswerPayload } from "../../types/domain.js";
@@ -353,12 +353,15 @@ arenaRouter.get("/battles/:battleId", async (req, res) => {
       difficulty: q.difficulty,
       display_order: q.displayOrder,
       marks: q.marks,
-      options: q.options.map((o) => ({
-        id: o.id,
-        option_label: o.optionLabel,
-        option_text: o.optionText,
-        display_order: o.displayOrder,
-      })),
+      options: shuffleMcqOptions(
+        q.options.map((o) => ({
+          id: o.id,
+          option_label: o.optionLabel,
+          option_text: o.optionText,
+          display_order: o.displayOrder,
+        })),
+        `${battleId}:${q.id}`
+      ),
       images: q.images.map((i) => ({
         id: i.id,
         public_url: i.publicUrl,

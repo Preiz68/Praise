@@ -163,7 +163,7 @@ export default async function StudentSubjectsPage() {
                             {/* Topic Row Card */}
                             <div
                               className={cn(
-                                "flex flex-1 flex-col gap-4 rounded-xl border p-4 transition-all sm:flex-row sm:items-center sm:justify-between",
+                                "min-w-0 flex flex-1 flex-col gap-4 rounded-xl border p-4 transition-all sm:flex-row sm:items-center sm:justify-between",
                                 isLocked
                                   ? "border-dashed border-border bg-secondary/25 opacity-80"
                                   : isMastered

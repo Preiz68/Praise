@@ -146,7 +146,7 @@ export function AppShell({
   async function handleLogout() {
     setSigningOut(true);
     try {
-      await fetch("/api/auth/sign-out", { method: "POST" }).catch(() => {});
+      await fetch("/api/auth/sign-out", { method: "POST", credentials: "include" }).catch(() => {});
       await clearSwUserCaches();
       if (userId) {
         await clearUserOfflineData(userId, { preservePendingSync: true }).catch(() => {});
@@ -364,7 +364,7 @@ export function AppShell({
       )}
 
       {/* Main Content */}
-      <main id="main-content" className="flex-1 lg:pl-64">
+      <main id="main-content" className="min-w-0 flex-1 lg:pl-64">
         {isOffline && (
           <div
             role="status"

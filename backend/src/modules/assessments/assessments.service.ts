@@ -26,11 +26,16 @@ function sanitizeQuestionForStudent(
   },
   optionOrderIds?: string[]
 ): SanitizedQuestionDTO {
-  const orderedOptions = optionOrderIds?.length
+  const orderedFromIds = optionOrderIds?.length
     ? optionOrderIds
         .map((oid) => q.options.find((o) => o.id === oid))
         .filter((o): o is NonNullable<typeof o> => Boolean(o))
-    : q.options;
+    : [];
+  const seenOptionIds = new Set(orderedFromIds.map((o) => o.id));
+  const orderedOptions = [
+    ...orderedFromIds,
+    ...q.options.filter((o) => !seenOptionIds.has(o.id)),
+  ];
 
   const essay = (q.essayConfig ?? null) as {
     min_words?: number | null;
@@ -48,11 +53,11 @@ function sanitizeQuestionForStudent(
     timing_source: (q.timingSource as SanitizedQuestionDTO["timing_source"]) ?? "default_difficulty",
     requires_unit: q.requiresUnit,
     max_length: q.maxLength,
-    options: orderedOptions.map((o) => ({
+    options: orderedOptions.map((o, idx) => ({
       id: o.id,
-      option_label: o.optionLabel,
+      option_label: idx < 26 ? String.fromCharCode(65 + idx) : String(idx + 1),
       option_text: o.optionText,
-      display_order: o.displayOrder,
+      display_order: idx + 1,
     })),
     images: q.images.map((img) => ({
       id: img.id,

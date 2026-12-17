@@ -13,7 +13,7 @@ export const TabsList = React.forwardRef<
   <RadixTabs.List
     ref={ref}
     className={cn(
-      "inline-flex h-10 items-center justify-center rounded-lg bg-secondary p-1 text-muted-foreground",
+      "no-scrollbar inline-flex max-w-full min-h-10 items-center justify-start sm:justify-center overflow-x-auto rounded-xl bg-secondary p-1 text-muted-foreground",
       className
     )}
     {...props}

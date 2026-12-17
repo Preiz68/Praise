@@ -13,6 +13,9 @@ import {
   ArrowRight,
   Unlock,
   RefreshCw,
+  ShieldAlert,
+  Layers,
+  Upload,
 } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -140,6 +143,77 @@ export function AdminOverviewClient({ initialData }: { initialData: AdminOvervie
             Mean across completed attempts
           </CardContent>
         </Card>
+      </div>
+
+      {/* Actionable Operations Strip */}
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <Link
+          href="/admin/integrity-reviews"
+          className="flex items-center justify-between gap-3 rounded-xl border border-border/90 bg-card px-4 py-3 transition-colors hover:border-primary/40 hover:bg-accent/35"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-amber-50 text-amber-700">
+              <ShieldAlert className="h-4 w-4" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs font-medium text-muted-foreground">Pending Reviews</p>
+              <p className="text-base font-bold tabular-nums text-foreground">
+                {kpis.pendingIntegrityReviews ?? 0}
+              </p>
+            </div>
+          </div>
+          <ArrowRight className="h-4 w-4 shrink-0 text-muted-foreground" />
+        </Link>
+
+        <Link
+          href="/admin/quiz-batches"
+          className="flex items-center justify-between gap-3 rounded-xl border border-border/90 bg-card px-4 py-3 transition-colors hover:border-primary/40 hover:bg-accent/35"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-accent text-primary">
+              <Layers className="h-4 w-4" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs font-medium text-muted-foreground">Active Quiz Batches</p>
+              <p className="text-base font-bold tabular-nums text-foreground">
+                {kpis.activeQuizBatches ?? 0}
+              </p>
+            </div>
+          </div>
+          <ArrowRight className="h-4 w-4 shrink-0 text-muted-foreground" />
+        </Link>
+
+        <Link
+          href="/admin/curriculum/bulk-import"
+          className="flex items-center justify-between gap-3 rounded-xl border border-border/90 bg-card px-4 py-3 transition-colors hover:border-primary/40 hover:bg-accent/35"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-secondary text-foreground">
+              <Upload className="h-4 w-4" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs font-medium text-muted-foreground">Question Bank</p>
+              <p className="truncate text-sm font-semibold text-foreground">Bulk Import</p>
+            </div>
+          </div>
+          <ArrowRight className="h-4 w-4 shrink-0 text-muted-foreground" />
+        </Link>
+
+        <Link
+          href="/admin/students"
+          className="flex items-center justify-between gap-3 rounded-xl border border-border/90 bg-card px-4 py-3 transition-colors hover:border-primary/40 hover:bg-accent/35"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-secondary text-foreground">
+              <Users className="h-4 w-4" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs font-medium text-muted-foreground">Directory</p>
+              <p className="truncate text-sm font-semibold text-foreground">Manage Students</p>
+            </div>
+          </div>
+          <ArrowRight className="h-4 w-4 shrink-0 text-muted-foreground" />
+        </Link>
       </div>
 
       {/* Struggling Topics & Inactive Students */}

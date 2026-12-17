@@ -357,8 +357,89 @@ studentQuizBatchesRouter.post("/:batchId/start", async (req, res) => {
   });
   if (!version) throw Errors.notFound("Quiz batch version not found");
 
+  type SnapshotOption = {
+    id: string;
+    option_label: string;
+    option_text: string;
+    display_order: number;
+  };
+
+  function formatOrderedSnapshotOptions(
+    rawOptions: SnapshotOption[],
+    orderIds?: string[]
+  ): SnapshotOption[] {
+    const ordered = orderIds?.length
+      ? [
+          ...orderIds
+            .map((oid) => rawOptions.find((o) => o.id === oid))
+            .filter((o): o is SnapshotOption => Boolean(o)),
+          ...rawOptions.filter((o) => !orderIds.includes(o.id)),
+        ]
+      : rawOptions;
+
+    return ordered.map((opt, idx) => ({
+      id: opt.id,
+      option_label: idx < 26 ? String.fromCharCode(65 + idx) : String(idx + 1),
+      option_text: opt.option_text,
+      display_order: idx + 1,
+    }));
+  }
+
+  // Resume existing in-progress attempt if present so refresh/navigation preserves question & option order
+  const existingAttempt = await prisma.assessmentAttempt.findFirst({
+    where: { studentId, quizBatchId: batchId, status: "in_progress" },
+    include: { responses: true },
+    orderBy: { startedAt: "desc" },
+  });
+
+  if (existingAttempt) {
+    const snapMap = new Map(version.snapshots.map((s) => [s.id, s]));
+    const orderedSnaps = existingAttempt.questionOrder
+      .map((sid) => snapMap.get(sid))
+      .filter((s): s is NonNullable<typeof s> => Boolean(s));
+    const savedOptionOrders = (existingAttempt.optionOrders ?? {}) as Record<string, string[]>;
+
+    return res.status(200).json({
+      attempt: existingAttempt,
+      resumed: true,
+      questions: orderedSnaps.map((s) => ({
+        id: s.id,
+        question_type: s.questionType,
+        prompt_markdown: s.promptMarkdown,
+        difficulty: s.difficulty,
+        display_order: s.displayOrder,
+        marks: s.marks,
+        allocated_seconds: s.allocatedSeconds,
+        options: formatOrderedSnapshotOptions(
+          (s.options as SnapshotOption[]) ?? [],
+          savedOptionOrders[s.id]
+        ),
+        images: s.imageIds.map((id) => ({
+          id,
+          public_url: `/api/images/${id}`,
+          alt_text: "Question diagram",
+          width: null,
+          height: null,
+        })),
+      })),
+    });
+  }
+
+  const priorAttemptsCount = await prisma.assessmentAttempt.count({
+    where: { studentId, quizBatchId: batchId },
+  });
+  if (priorAttemptsCount >= eligible.batch.maxAttempts) {
+    throw Errors.forbidden("You have reached the maximum number of attempts for this quiz batch");
+  }
+
   const shuffledSnapshots = shuffleArray(version.snapshots);
   const questionOrder = shuffledSnapshots.map((s) => s.id);
+  const optionOrders: Record<string, string[]> = {};
+  for (const s of shuffledSnapshots) {
+    const rawOpts = (s.options as SnapshotOption[]) ?? [];
+    optionOrders[s.id] = shuffleArray(rawOpts).map((o) => o.id);
+  }
+
   const firstTopic = await prisma.topic.findFirst({
     where: { subjectId: version.subjectIds[0] ?? "" },
     select: { id: true, subjectId: true },
@@ -374,6 +455,7 @@ studentQuizBatchesRouter.post("/:batchId/start", async (req, res) => {
       topicId: firstTopic?.id ?? "",
       questionSetId: firstSet?.id ?? "",
       attemptKind: "quiz_batch",
+      attemptNumber: priorAttemptsCount + 1,
       quizBatchId: batchId,
       quizVersionId: version.id,
       combinationKey: eligible.combinationKey,
@@ -382,12 +464,14 @@ studentQuizBatchesRouter.post("/:batchId/start", async (req, res) => {
       totalQuestions: shuffledSnapshots.length,
       totalMarks: version.totalMarks,
       questionOrder,
+      optionOrders,
       serverDeadlineAt: new Date(now.getTime() + eligible.batch.durationSeconds * 1000),
     },
   });
 
   res.status(201).json({
     attempt,
+    resumed: false,
     questions: shuffledSnapshots.map((s) => ({
       id: s.id,
       question_type: s.questionType,
@@ -396,15 +480,10 @@ studentQuizBatchesRouter.post("/:batchId/start", async (req, res) => {
       display_order: s.displayOrder,
       marks: s.marks,
       allocated_seconds: s.allocatedSeconds,
-      options: shuffleArray(
-        (s.options as Array<{ id: string; option_label: string; option_text: string; display_order: number }>) ??
-          []
-      ).map(({ id, option_label, option_text, display_order }) => ({
-        id,
-        option_label,
-        option_text,
-        display_order,
-      })),
+      options: formatOrderedSnapshotOptions(
+        (s.options as SnapshotOption[]) ?? [],
+        optionOrders[s.id]
+      ),
       images: s.imageIds.map((id) => ({
         id,
         public_url: `/api/images/${id}`,

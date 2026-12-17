@@ -154,6 +154,8 @@ export interface AdminOverviewDTO {
     totalTopics: number;
     totalQuestions: number;
     totalCompletedAttempts: number;
+    activeQuizBatches?: number;
+    pendingIntegrityReviews?: number;
     overallPerformance: number | null;
   };
   strugglingTopics: {

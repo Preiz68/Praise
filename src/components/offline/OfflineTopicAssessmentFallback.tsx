@@ -33,6 +33,7 @@ import {
 import { requestSwBackgroundSync } from "@/lib/pwa/sw-bridge";
 import { gradeQuestionsLocally } from "@/lib/offline/local-grader";
 import { formatPercent } from "@/lib/utils/format";
+import { shuffleMcqOptions } from "@/lib/utils/shuffle";
 import type { SanitizedQuestionDTO, SubmittedAnswerPayload } from "@/types/domain";
 import type {
   OfflinePracticeSessionRecord,
@@ -42,7 +43,15 @@ import type {
   OfflineTopicRecord,
 } from "@/types/offline";
 
-function toSanitizedDto(q: OfflineQuestionRecord, idx: number): SanitizedQuestionDTO {
+function toSanitizedDto(
+  q: OfflineQuestionRecord,
+  idx: number,
+  seed?: string
+): SanitizedQuestionDTO {
+  const options =
+    (q.questionType === "mcq" || q.questionType === "multiple_select") && seed
+      ? shuffleMcqOptions(q.options, seed)
+      : q.options;
   return {
     id: q.id,
     question_type: q.questionType,
@@ -50,7 +59,7 @@ function toSanitizedDto(q: OfflineQuestionRecord, idx: number): SanitizedQuestio
     difficulty: q.difficulty,
     display_order: idx + 1,
     marks: q.marks,
-    options: q.options,
+    options,
     images: q.images,
     requires_unit: q.requiresUnit,
     max_length: q.maxLength,
@@ -320,7 +329,7 @@ export function OfflineTopicAssessmentFallback({ topicId }: { topicId: string })
 
   if (activeSession && questions[currentIndex]) {
     const q = questions[currentIndex]!;
-    const dto = toSanitizedDto(q, currentIndex);
+    const dto = toSanitizedDto(q, currentIndex, `${activeSession.sessionId}:${q.id}`);
     const answeredCount = questions.filter((item) => Boolean(activeSession.answers[item.id])).length;
 
     return (

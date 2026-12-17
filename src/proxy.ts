@@ -85,6 +85,8 @@ export async function proxy(request: NextRequest) {
     pathname.startsWith("/practice") ||
     pathname.startsWith("/profile") ||
     pathname.startsWith("/arena") ||
+    pathname.startsWith("/analytics") ||
+    pathname.startsWith("/rankings") ||
     pathname.startsWith("/admin");
 
   if (!hasSessionCookie && isProtectedRoute) {

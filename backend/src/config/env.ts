@@ -1,5 +1,13 @@
-import "dotenv/config";
+import fs from "node:fs";
+import path from "node:path";
+import dotenv from "dotenv";
 import { z } from "zod";
+
+const localEnvPath = path.resolve(process.cwd(), ".env.local");
+if (fs.existsSync(localEnvPath)) {
+  dotenv.config({ path: localEnvPath });
+}
+dotenv.config();
 
 function cleanEnvString(val: unknown): string | undefined {
   if (typeof val !== "string") return undefined;
@@ -32,11 +40,6 @@ const envSchema = z.object({
     .default("development-only-secret-change-in-production-32chars"),
   BETTER_AUTH_URL: z.string().url(),
   FRONTEND_URL: z.string().default("http://localhost:3000"),
-  // Optional Firebase scrypt migration parameters
-  FIREBASE_SCRYPT_SIGNER_KEY: z.string().optional(),
-  FIREBASE_SCRYPT_SALT_SEPARATOR: z.string().optional(),
-  FIREBASE_SCRYPT_ROUNDS: z.coerce.number().int().optional(),
-  FIREBASE_SCRYPT_MEM_COST: z.coerce.number().int().optional(),
 });
 
 function loadEnv() {

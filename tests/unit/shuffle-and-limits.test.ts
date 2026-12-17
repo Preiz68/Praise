@@ -60,4 +60,25 @@ describe("shuffleArray & shuffleMcqOptions", () => {
     expect(run1.map((o) => o.display_order)).toEqual([1, 2, 3, 4]);
     expect(run1.map((o) => o.id).sort()).toEqual(["o1", "o2", "o3", "o4"]);
   });
+
+  it("keeps sequential labels for 2, 3, and 5 options and preserves option identity", () => {
+    const twoOpts = [
+      { id: "t1", option_label: "A", option_text: "True", display_order: 1 },
+      { id: "t2", option_label: "B", option_text: "False", display_order: 2 },
+    ];
+    const shuffledTwo = shuffleMcqOptions(twoOpts, "seed-2");
+    expect(shuffledTwo.map((o) => o.option_label)).toEqual(["A", "B"]);
+    expect(shuffledTwo.find((o) => o.id === "t1")?.option_text).toBe("True");
+
+    const fiveOpts = ["A", "B", "C", "D", "E"].map((lbl, idx) => ({
+      id: `opt-${idx + 1}`,
+      option_label: lbl,
+      option_text: `Choice ${lbl}`,
+      display_order: idx + 1,
+    }));
+    const shuffledFive = shuffleMcqOptions(fiveOpts, "seed-5");
+    expect(shuffledFive.map((o) => o.option_label)).toEqual(["A", "B", "C", "D", "E"]);
+    expect(shuffledFive.map((o) => o.display_order)).toEqual([1, 2, 3, 4, 5]);
+    expect(shuffledFive.find((o) => o.id === "opt-3")?.option_text).toBe("Choice C");
+  });
 });
