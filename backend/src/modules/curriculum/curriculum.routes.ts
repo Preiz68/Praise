@@ -274,16 +274,59 @@ adminCurriculumRouter.delete("/question-sets/:id", async (req, res) => {
 
 // --- QUESTIONS (Paginated) ---
 adminCurriculumRouter.get("/questions", async (req, res) => {
-  const questionSetId = typeof req.query.questionSetId === "string" ? req.query.questionSetId : undefined;
-  const topicId = typeof req.query.topicId === "string" ? req.query.topicId : undefined;
-  const status = typeof req.query.status === "string" ? req.query.status : undefined;
-  const page = Math.max(1, Number(req.query.page ?? 1) || 1);
+  const subjectId =
+    typeof req.query.subjectId === "string" && req.query.subjectId ? req.query.subjectId : undefined;
+  const topicId =
+    typeof req.query.topicId === "string" && req.query.topicId ? req.query.topicId : undefined;
+  const questionSetId =
+    typeof req.query.questionSetId === "string" && req.query.questionSetId
+      ? req.query.questionSetId
+      : undefined;
+  const questionType =
+    typeof req.query.questionType === "string" && req.query.questionType !== "all"
+      ? req.query.questionType
+      : undefined;
+  const status =
+    typeof req.query.status === "string" && req.query.status !== "all"
+      ? req.query.status
+      : undefined;
+  const difficulty =
+    typeof req.query.difficulty === "string" && req.query.difficulty !== "all"
+      ? req.query.difficulty
+      : undefined;
+  const search =
+    typeof req.query.search === "string" && req.query.search.trim()
+      ? req.query.search.trim()
+      : undefined;
+
   const limit = Math.min(100, Math.max(1, Number(req.query.limit ?? 50) || 50));
+  const offsetParam = Number(req.query.offset);
+  const page = Math.max(1, Number(req.query.page ?? 1) || 1);
+  const skip = Number.isFinite(offsetParam) && offsetParam >= 0 ? offsetParam : (page - 1) * limit;
 
   const where = {
-    ...(questionSetId ? { questionSetId } : {}),
+    ...(subjectId ? { subjectId } : {}),
     ...(topicId ? { topicId } : {}),
-    ...(status ? { status: status as "draft" | "needs_review" | "published" | "archived" } : {}),
+    ...(questionSetId ? { questionSetId } : {}),
+    ...(questionType
+      ? { questionType: questionType as "mcq" | "multiple_select" | "short_answer" | "numerical" | "essay" }
+      : {}),
+    ...(status
+      ? { status: status as "draft" | "needs_review" | "published" | "archived" }
+      : {}),
+    ...(difficulty
+      ? { difficulty: difficulty as "easy" | "medium" | "hard" | "very_hard" }
+      : {}),
+    ...(search
+      ? {
+          OR: [
+            { promptMarkdown: { contains: search, mode: "insensitive" as const } },
+            { id: { contains: search, mode: "insensitive" as const } },
+            { subject: { title: { contains: search, mode: "insensitive" as const } } },
+            { topic: { title: { contains: search, mode: "insensitive" as const } } },
+          ],
+        }
+      : {}),
   };
 
   const [total, items] = await Promise.all([
@@ -291,9 +334,12 @@ adminCurriculumRouter.get("/questions", async (req, res) => {
     prisma.question.findMany({
       where,
       orderBy: [{ displayOrder: "asc" }, { createdAt: "desc" }],
-      skip: (page - 1) * limit,
+      skip,
       take: limit,
       include: {
+        subject: { select: { title: true, isPublished: true } },
+        topic: { select: { title: true, isPublished: true } },
+        questionSet: { select: { title: true, isPublished: true, isActive: true } },
         options: { orderBy: { displayOrder: "asc" } },
         acceptedAnswers: true,
         images: true,
@@ -302,9 +348,36 @@ adminCurriculumRouter.get("/questions", async (req, res) => {
   ]);
 
   res.json({
-    questions: items,
+    total,
+    questions: items.map((q) => {
+      const subjectPublished = q.subject?.isPublished ?? false;
+      const topicPublished = q.topic?.isPublished ?? false;
+      const setPublished = q.questionSet?.isPublished ?? false;
+      const setActive = q.questionSet?.isActive ?? false;
+      return {
+        id: q.id,
+        question_type: q.questionType,
+        prompt_markdown: q.promptMarkdown,
+        difficulty: q.difficulty,
+        marks: q.marks,
+        status: q.status,
+        question_set_id: q.questionSetId,
+        subject_id: q.subjectId,
+        topic_id: q.topicId,
+        question_set_title: q.questionSet?.title ?? null,
+        question_set_is_published: setPublished,
+        question_set_is_active: setActive,
+        topic_title: q.topic?.title ?? null,
+        topic_is_published: topicPublished,
+        subject_title: q.subject?.title ?? null,
+        subject_is_published: subjectPublished,
+        student_visible:
+          q.status === "published" && subjectPublished && topicPublished && setPublished && setActive,
+        created_at: q.createdAt.toISOString(),
+      };
+    }),
     pagination: {
-      page,
+      page: Math.floor(skip / limit) + 1,
       limit,
       total,
       totalPages: Math.ceil(total / limit),

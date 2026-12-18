@@ -625,10 +625,10 @@ export default function AdminQuestionBankStudioPage() {
                   <div className="space-y-1.5 flex-1">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <Badge variant="outline" className="capitalize">
-                        {q.question_type.replace("_", " ")}
+                        {(q.question_type ?? "mcq").replace("_", " ")}
                       </Badge>
                       <Badge variant="secondary" className="capitalize">
-                        {q.difficulty}
+                        {q.difficulty ?? "medium"}
                       </Badge>
                       <Badge variant="outline" className="tabular-nums">
                         {q.marks ?? 1} mk
@@ -645,7 +645,7 @@ export default function AdminQuestionBankStudioPage() {
                         }
                         className="capitalize"
                       >
-                        {q.status.replace("_", " ")}
+                        {(q.status ?? "draft").replace("_", " ")}
                       </Badge>
                       {q.status === "published" &&
                         q.student_visible === false && (
@@ -671,7 +671,7 @@ export default function AdminQuestionBankStudioPage() {
                       )}
                     </div>
                     <div className="text-sm text-foreground">
-                      <MathText text={q.prompt_markdown} />
+                      <MathText text={q.prompt_markdown ?? ""} />
                     </div>
                   </div>
                 </div>
