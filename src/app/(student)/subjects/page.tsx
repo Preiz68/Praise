@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { requireActiveUser } from "@/modules/auth/server";
 import { serverApiFetch } from "@/lib/http/server-fetch";
+import { PageHeader } from "@/components/ui/page-header";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -55,26 +56,24 @@ export default async function StudentSubjectsPage() {
 
   return (
     <div className="space-y-7">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div className="space-y-1">
-          <p className="text-xs font-semibold uppercase tracking-[0.06em] text-primary">
-            Structured Curriculum
-          </p>
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-[-0.025em] text-foreground">
-            Subjects &amp; Topics
-          </h1>
-          <p className="text-sm text-muted-foreground">
-            Score 90% or higher on your latest completed attempt to qualify and permanently unlock
-            the next topic.
-          </p>
-        </div>
-        <Button variant="outline" asChild>
-          <Link href="/practice">
-            <Sparkles className="h-4 w-4 text-primary" />
-            Switch to Practice Mode
-          </Link>
-        </Button>
-      </div>
+      <PageHeader
+        eyebrow="Structured Curriculum"
+        title="Subjects & Topics"
+        description="Score 90% or higher on your latest completed attempt to qualify and permanently unlock the next topic."
+        actions={
+          <>
+            <Button variant="outline" size="sm" asChild>
+              <Link href="/notes">Study Notes</Link>
+            </Button>
+            <Button variant="outline" size="sm" asChild>
+              <Link href="/practice">
+                <Sparkles className="h-3.5 w-3.5 text-primary" />
+                Practice Mode
+              </Link>
+            </Button>
+          </>
+        }
+      />
 
       {subjects.length === 0 ? (
         <EmptyState

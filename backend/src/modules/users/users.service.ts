@@ -1,5 +1,10 @@
 import { prisma } from "../../database/prisma.js";
 import { Errors } from "../../utils/errors.js";
+import {
+  getAuthorizedStudentSubjectIds,
+  listSubjectsForDepartment,
+  updateStudentSubjectsInCurrentDepartment,
+} from "../departments/departments.service.js";
 
 export function normalizeSubjectIds(subjectIds: readonly string[]): string[] {
   return Array.from(
@@ -28,12 +33,40 @@ export async function getUserProfile(userId: string) {
       id: true,
       email: true,
       name: true,
+      image: true,
       role: true,
       isActive: true,
       createdAt: true,
+      updatedAt: true,
+      profile: {
+        select: {
+          lastActiveAt: true,
+        },
+      },
     },
   });
   if (!user) throw Errors.notFound("Profile not found");
+
+  if (user.role === "admin") {
+    return {
+      id: user.id,
+      email: user.email,
+      full_name: user.name,
+      role: user.role,
+      is_active: user.isActive,
+      avatar_url: user.image,
+      last_active_at: user.profile?.lastActiveAt?.toISOString() ?? null,
+      department_id: null,
+      department_code: null,
+      department_name: null,
+      registered_subject_ids: [],
+      onboarding_completed: true,
+      created_at: user.createdAt.toISOString(),
+      updated_at: user.updatedAt.toISOString(),
+    };
+  }
+
+  const access = await getAuthorizedStudentSubjectIds(userId);
 
   return {
     id: user.id,
@@ -41,7 +74,15 @@ export async function getUserProfile(userId: string) {
     full_name: user.name,
     role: user.role,
     is_active: user.isActive,
+    avatar_url: user.image,
+    last_active_at: user.profile?.lastActiveAt?.toISOString() ?? null,
+    department_id: access.departmentId,
+    department_code: access.departmentCode,
+    department_name: access.departmentName,
+    registered_subject_ids: access.subjectIds,
+    onboarding_completed: access.onboardingCompleted,
     created_at: user.createdAt.toISOString(),
+    updated_at: user.updatedAt.toISOString(),
   };
 }
 
@@ -112,8 +153,28 @@ export async function getStudentSubjectCombination(studentId: string) {
 
 export async function updateStudentSubjectCombination(
   studentId: string,
-  subjectIds: readonly string[]
+  subjectIds: readonly string[],
+  options?: { bypassDepartmentPolicy?: boolean }
 ) {
+  const profile = await prisma.userProfile.findUnique({ where: { userId: studentId } });
+  if (profile?.departmentId && !options?.bypassDepartmentPolicy) {
+    const updated = await updateStudentSubjectsInCurrentDepartment({
+      studentId,
+      subjectIds,
+    });
+    return {
+      studentId,
+      registeredSubjectIds: updated.selectedSubjectIds,
+      combinationKey: buildSubjectCombinationKey(updated.selectedSubjectIds),
+      combinationLabel: updated.subjects.map((s) => s.title).join(", "),
+      subjects: updated.subjects.map((s) => ({
+        id: s.id,
+        title: s.title,
+        subjectCode: s.subjectCode,
+      })),
+    };
+  }
+
   const normalizedIds = normalizeSubjectIds(subjectIds);
   const subjects = await prisma.subject.findMany({
     where: { id: { in: normalizedIds }, isPublished: true, isArchived: false },
@@ -127,20 +188,36 @@ export async function updateStudentSubjectCombination(
   const titleMap = new Map(subjects.map((s) => [s.id, s.title]));
   const combinationKey = buildSubjectCombinationKey(normalizedIds);
   const combinationLabel = buildSubjectCombinationLabel(normalizedIds, titleMap);
+  const now = new Date();
 
-  await prisma.userProfile.upsert({
-    where: { userId: studentId },
-    update: {
-      registeredSubjectIds: normalizedIds,
-      subjectCombinationKey: combinationKey,
-      subjectCombinationLabel: combinationLabel,
-    },
-    create: {
-      userId: studentId,
-      registeredSubjectIds: normalizedIds,
-      subjectCombinationKey: combinationKey,
-      subjectCombinationLabel: combinationLabel,
-    },
+  await prisma.$transaction(async (tx) => {
+    await tx.userProfile.upsert({
+      where: { userId: studentId },
+      update: {
+        registeredSubjectIds: normalizedIds,
+        subjectCombinationKey: combinationKey,
+        subjectCombinationLabel: combinationLabel,
+      },
+      create: {
+        userId: studentId,
+        registeredSubjectIds: normalizedIds,
+        subjectCombinationKey: combinationKey,
+        subjectCombinationLabel: combinationLabel,
+      },
+    });
+
+    await tx.studentSubject.updateMany({
+      where: { studentId, subjectId: { notIn: normalizedIds }, status: "ACTIVE" },
+      data: { status: "REMOVED" },
+    });
+
+    for (const sid of normalizedIds) {
+      await tx.studentSubject.upsert({
+        where: { studentId_subjectId: { studentId, subjectId: sid } },
+        update: { status: "ACTIVE" },
+        create: { studentId, subjectId: sid, status: "ACTIVE", selectedAt: now },
+      });
+    }
   });
 
   return {
@@ -154,6 +231,24 @@ export async function updateStudentSubjectCombination(
       subjectCode: s.subjectCode,
     })),
   };
+}
+
+export async function getAvailableSubjectsForStudentProfile(studentId: string) {
+  const profile = await prisma.userProfile.findUnique({ where: { userId: studentId } });
+  if (profile?.departmentId) {
+    const listed = await listSubjectsForDepartment(profile.departmentId);
+    return listed.subjects.map((s) => ({
+      id: s.id,
+      title: s.title,
+      subjectCode: s.subjectCode,
+      isCommon: s.isCommon,
+    }));
+  }
+  return prisma.subject.findMany({
+    where: { isPublished: true, isArchived: false },
+    orderBy: { displayOrder: "asc" },
+    select: { id: true, title: true, subjectCode: true },
+  });
 }
 
 export async function recordHeartbeat(params: {

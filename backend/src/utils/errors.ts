@@ -20,7 +20,14 @@ export type DomainErrorCode =
   | "MAX_ANSWER_CHANGES_REACHED"
   | "UNPROCESSABLE_ENTITY"
   | "RATE_LIMITED"
-  | "INTERNAL_ERROR";
+  | "INTERNAL_ERROR"
+  | "DEPARTMENT_NOT_FOUND"
+  | "ONBOARDING_REQUIRED"
+  | "SUBJECT_ACCESS_DENIED"
+  | "SUBJECT_UNAVAILABLE"
+  | "DEPARTMENT_CHANGE_REQUIRES_APPROVAL"
+  | "SUBJECT_CHANGE_RESTRICTED"
+  | "NOTE_NOT_FOUND";
 
 export class DomainError extends Error {
   public readonly code: DomainErrorCode;

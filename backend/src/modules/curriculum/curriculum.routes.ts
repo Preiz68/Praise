@@ -48,10 +48,25 @@ adminCurriculumRouter.use(requireAdmin);
 
 // --- SUBJECTS ---
 adminCurriculumRouter.get("/subjects", async (_req, res) => {
-  const subjects = await prisma.subject.findMany({
-    orderBy: { displayOrder: "asc" },
-    include: { _count: { select: { topics: true } } },
-  });
+  const [subjects, activeCounts] = await Promise.all([
+    prisma.subject.findMany({
+      orderBy: { displayOrder: "asc" },
+      include: {
+        departmentSubjects: {
+          where: { isActive: true },
+          select: { departmentId: true, isCommon: true },
+        },
+        _count: { select: { topics: true, questions: true, studyNotes: true } },
+      },
+    }),
+    prisma.studentSubject.groupBy({
+      by: ["subjectId"],
+      where: { status: "ACTIVE" },
+      _count: { studentId: true },
+    }),
+  ]);
+  const enrolledMap = new Map(activeCounts.map((g) => [g.subjectId, g._count.studentId]));
+
   res.json({
     subjects: subjects.map((s) => ({
       id: s.id,
@@ -64,6 +79,11 @@ adminCurriculumRouter.get("/subjects", async (_req, res) => {
       is_published: s.isPublished,
       is_archived: s.isArchived,
       topics_count: s._count.topics,
+      topic_count: s._count.topics,
+      question_count: s._count.questions,
+      notes_count: s._count.studyNotes,
+      enrolled_count: enrolledMap.get(s.id) ?? 0,
+      department_ids: s.departmentSubjects.map((ds) => ds.departmentId),
       created_at: s.createdAt.toISOString(),
       updated_at: s.updatedAt.toISOString(),
     })),

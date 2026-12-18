@@ -1,5 +1,6 @@
 import { prisma } from "../../database/prisma.js";
 import { isLatestAttemptQualified, resolveTopicState } from "../../services/progression.service.js";
+import { getAuthorizedStudentSubjectIds } from "../departments/departments.service.js";
 
 function computeStreakDays(dates: string[]): number {
   if (dates.length === 0) return 0;
@@ -36,14 +37,19 @@ function getWeekStartIso(dateStr: string): string {
 }
 
 export async function getStudentCurriculumWithProgress(studentId: string) {
+  const access = await getAuthorizedStudentSubjectIds(studentId);
+  if (access.subjectIds.length === 0) {
+    return [];
+  }
+
   const [subjects, topics, activeSets, progressRows, unlockRows, inProgressRows] =
     await Promise.all([
       prisma.subject.findMany({
-        where: { isPublished: true, isArchived: false },
+        where: { id: { in: access.subjectIds }, isPublished: true, isArchived: false },
         orderBy: { displayOrder: "asc" },
       }),
       prisma.topic.findMany({
-        where: { isPublished: true, isArchived: false },
+        where: { subjectId: { in: access.subjectIds }, isPublished: true, isArchived: false },
         orderBy: { displayOrder: "asc" },
       }),
       prisma.questionSet.findMany({

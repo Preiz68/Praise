@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useCallback, useRef, useState } from "react";
+import React, { Suspense, useCallback, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   Sparkles,
@@ -69,7 +70,9 @@ interface PracticeSubmitResponse {
   completed: boolean;
 }
 
-export default function PracticePage() {
+function PracticePageContent() {
+  const searchParams = useSearchParams();
+  const querySubjectId = searchParams.get("subjectId") ?? "";
   const queryClient = useQueryClient();
   const { isOffline } = useOnlineStatus();
   const [practiceSource, setPracticeSource] = useState<"auto" | "online" | "offline">("auto");
@@ -81,7 +84,9 @@ export default function PracticePage() {
   const history = historyQuery.data?.attempts ?? [];
 
   const [selectedSubjectId, setSelectedSubjectId] = useState("");
-  const effectiveSubjectId = selectedSubjectId || subjects[0]?.id || "";
+  const matchedQuerySubject =
+    querySubjectId && subjects.some((s) => s.id === querySubjectId) ? querySubjectId : "";
+  const effectiveSubjectId = selectedSubjectId || matchedQuerySubject || subjects[0]?.id || "";
   const [selectedTopicId, setSelectedTopicId] = useState("");
   const [questionCount, setQuestionCount] = useState(30);
 
@@ -612,5 +617,13 @@ export default function PracticePage() {
         </DialogContent>
       </Dialog>
     </div>
+  );
+}
+
+export default function PracticePage() {
+  return (
+    <Suspense fallback={<Skeleton className="h-72 w-full rounded-2xl" />}>
+      <PracticePageContent />
+    </Suspense>
   );
 }

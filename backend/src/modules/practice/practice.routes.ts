@@ -9,19 +9,37 @@ import { calculatePercentage } from "../../services/scoring.service.js";
 import { validateSubmittedAnswerWithDetails } from "../../services/answer-verification.service.js";
 import { mapDbAcceptedAnswerToRecord } from "../curriculum/curriculum.service.js";
 import { docIdSchema, submitAnswerPayloadSchema } from "../../utils/validation.js";
+import {
+  assertStudentSubjectAccess,
+  getAuthorizedStudentSubjectIds,
+} from "../departments/departments.service.js";
 import type { SubmittedAnswerPayload } from "../../types/domain.js";
 
 export const practiceRouter = Router();
 practiceRouter.use(requireActiveUser);
 
-practiceRouter.get("/topics", async (_req, res) => {
-  const [subjects, sets] = await Promise.all([
+practiceRouter.get("/topics", async (req, res) => {
+  const access = await getAuthorizedStudentSubjectIds(req.authUser!.id);
+  if (access.subjectIds.length === 0) {
+    return res.json({ subjects: [], topics: [] });
+  }
+
+  const [subjects, topics, sets] = await Promise.all([
     prisma.subject.findMany({
-      where: { isPublished: true, isArchived: false },
+      where: { id: { in: access.subjectIds }, isPublished: true, isArchived: false },
       orderBy: { displayOrder: "asc" },
     }),
+    prisma.topic.findMany({
+      where: { subjectId: { in: access.subjectIds }, isPublished: true, isArchived: false },
+      orderBy: { displayOrder: "asc" },
+      select: { id: true, subjectId: true, title: true },
+    }),
     prisma.practiceQuestionSet.findMany({
-      where: { isPublished: true, isWithdrawn: false },
+      where: {
+        subjectId: { in: access.subjectIds },
+        isPublished: true,
+        isWithdrawn: false,
+      },
       include: {
         topic: { select: { id: true, title: true } },
         _count: { select: { questions: true } },
@@ -43,6 +61,11 @@ practiceRouter.get("/topics", async (_req, res) => {
           topicTitle: set.topic?.title ?? null,
           questionCount: set._count.questions,
         })),
+    })),
+    topics: topics.map((t) => ({
+      id: t.id,
+      subject_id: t.subjectId,
+      title: t.title,
     })),
   });
 });
@@ -73,6 +96,8 @@ practiceRouter.post(
     if (!set || !set.isPublished || set.isWithdrawn) {
       throw Errors.notFound("Practice question set not found");
     }
+
+    await assertStudentSubjectAccess(req.authUser!.id, set.subjectId);
 
     const questions = await prisma.practiceQuestion.findMany({
       where: { practiceQuestionSetId: set.id, status: "published" },
@@ -137,6 +162,76 @@ practiceRouter.post(
     });
   }
 );
+
+practiceRouter.get("/:attemptId", async (req, res) => {
+  const attemptId = String(req.params.attemptId ?? "");
+  const studentId = req.authUser!.id;
+
+  const attempt = await prisma.practiceAttempt.findUnique({
+    where: { id: attemptId },
+    include: { responses: true },
+  });
+  if (!attempt || attempt.studentId !== studentId) {
+    throw Errors.notFound("Practice attempt not found");
+  }
+
+  const questions = await prisma.practiceQuestion.findMany({
+    where: { id: { in: attempt.questionOrder } },
+    include: { options: { orderBy: { displayOrder: "asc" } } },
+  });
+  const qMap = new Map(questions.map((q) => [q.id, q]));
+  const optionOrders = (attempt.optionOrders ?? {}) as Record<string, string[]>;
+
+  const orderedQuestions = attempt.questionOrder
+    .map((qid) => qMap.get(qid))
+    .filter((q): q is NonNullable<typeof q> => Boolean(q));
+
+  res.json({
+    attempt: {
+      id: attempt.id,
+      subjectId: attempt.subjectId,
+      topicId: attempt.topicId,
+      status: attempt.status,
+      totalQuestions: attempt.totalQuestions,
+      answeredCount: attempt.answeredCount,
+      correctCount: attempt.correctCount,
+      incorrectCount: attempt.incorrectCount,
+      scorePercentage: attempt.scorePercentage,
+      startedAt: attempt.startedAt.toISOString(),
+    },
+    answeredQuestionIds: attempt.responses.map((r) => r.practiceQuestionId),
+    questions: orderedQuestions.map((q) => {
+      const orderIds = optionOrders[q.id] ?? [];
+      const orderedOpts =
+        orderIds.length > 0
+          ? [
+              ...orderIds
+                .map((oid) => q.options.find((o) => o.id === oid))
+                .filter((o): o is NonNullable<typeof o> => Boolean(o)),
+              ...q.options.filter((o) => !orderIds.includes(o.id)),
+            ]
+          : q.options;
+
+      return {
+        id: q.id,
+        question_type: q.questionType,
+        prompt_markdown: q.promptMarkdown,
+        difficulty: q.difficulty,
+        display_order: q.displayOrder,
+        marks: q.marks,
+        requires_unit: q.requiresUnit,
+        max_length: q.maxLength,
+        options: orderedOpts.map((o, idx) => ({
+          id: o.id,
+          option_label: idx < 26 ? String.fromCharCode(65 + idx) : String(idx + 1),
+          option_text: o.optionText,
+          display_order: idx + 1,
+        })),
+        images: [],
+      };
+    }),
+  });
+});
 
 practiceRouter.post(
   "/:attemptId/submit",

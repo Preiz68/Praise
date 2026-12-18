@@ -29,6 +29,17 @@ import {
 import { adminIntegrityRouter } from "./modules/integrity/integrity.routes.js";
 import { adminArenaRouter, arenaRouter } from "./modules/arena/arena.routes.js";
 import { adminSyncOverviewRouter, syncRouter } from "./modules/sync/sync.routes.js";
+import {
+  adminDepartmentsRouter,
+  publicDepartmentsRouter,
+  studentAcademicRouter,
+} from "./modules/departments/departments.routes.js";
+import {
+  adminStudyNotesRouter,
+  publicStudyNoteDetailRouter,
+  studentStudyRouter,
+  subjectNotesRouter,
+} from "./modules/study-notes/study-notes.routes.js";
 
 export function createApp() {
   const app = express();
@@ -83,9 +94,14 @@ export function createApp() {
     res.json({ ok: true, service: "praevail-backend", health: "/api/health" });
   });
   app.use("/api/health", healthRouter);
+  app.use("/api/departments", publicDepartmentsRouter);
   app.use("/api/profile", profileRouter);
   app.use("/api/activity", activityRouter);
   app.use("/api/student", studentRouter);
+  app.use("/api/students/me", studentAcademicRouter);
+  app.use("/api/study", studentStudyRouter);
+  app.use("/api/subjects", subjectNotesRouter);
+  app.use("/api/study-notes", publicStudyNoteDetailRouter);
   app.use("/api/student/quiz-batches", studentQuizBatchesRouter);
   app.use("/api/images", imagesRouter);
   app.use("/api/assessments", assessmentsRouter);
@@ -103,6 +119,8 @@ export function createApp() {
   app.use("/api/admin/ranking-config", adminRankingConfigRouter);
   app.use("/api/admin/arena", adminArenaRouter);
   app.use("/api/admin/sync-overview", adminSyncOverviewRouter);
+  app.use("/api/admin/departments", adminDepartmentsRouter);
+  app.use("/api/admin/study-notes", adminStudyNotesRouter);
 
   app.use(notFoundHandler);
   app.use(errorHandler);

@@ -7,6 +7,10 @@ import { Errors } from "../../utils/errors.js";
 import { calculatePercentage } from "../../services/scoring.service.js";
 import { validateSubmittedAnswerWithDetails } from "../../services/answer-verification.service.js";
 import { mapDbAcceptedAnswerToRecord } from "../curriculum/curriculum.service.js";
+import {
+  assertStudentSubjectAccess,
+  getAuthorizedStudentSubjectIds,
+} from "../departments/departments.service.js";
 import type { SubmittedAnswerPayload } from "../../types/domain.js";
 
 export const syncRouter = Router();
@@ -14,25 +18,44 @@ syncRouter.use(requireActiveUser);
 
 syncRouter.get("/manifest", async (req, res) => {
   const studentId = req.authUser!.id;
+  const access = await getAuthorizedStudentSubjectIds(studentId);
+  if (access.subjectIds.length === 0) {
+    return res.json({
+      serverTime: new Date().toISOString(),
+      subjects: [],
+      topics: [],
+      sets: [],
+    });
+  }
+
   const [subjects, topics, unlocks, curriculumSets, practiceSets] = await Promise.all([
     prisma.subject.findMany({
-      where: { isPublished: true, isArchived: false },
+      where: { id: { in: access.subjectIds }, isPublished: true, isArchived: false },
       orderBy: { displayOrder: "asc" },
     }),
     prisma.topic.findMany({
-      where: { isPublished: true, isArchived: false },
+      where: { subjectId: { in: access.subjectIds }, isPublished: true, isArchived: false },
       orderBy: { displayOrder: "asc" },
     }),
     prisma.permanentTopicUnlock.findMany({ where: { studentId } }),
     prisma.questionSet.findMany({
-      where: { isPublished: true, isArchived: false, isWithdrawn: false },
+      where: {
+        isPublished: true,
+        isArchived: false,
+        isWithdrawn: false,
+        topic: { subjectId: { in: access.subjectIds } },
+      },
       include: {
         topic: { include: { subject: true } },
         _count: { select: { questions: true } },
       },
     }),
     prisma.practiceQuestionSet.findMany({
-      where: { isPublished: true, isWithdrawn: false },
+      where: {
+        subjectId: { in: access.subjectIds },
+        isPublished: true,
+        isWithdrawn: false,
+      },
       include: {
         subject: true,
         topic: true,
@@ -128,6 +151,7 @@ syncRouter.get("/sets/:setId", async (req, res) => {
     if (!set || !set.isPublished || set.isWithdrawn || set.offlinePolicy === "disabled") {
       throw Errors.notFound("Practice question set not available offline");
     }
+    await assertStudentSubjectAccess(req.authUser!.id, set.subjectId);
     const total = await prisma.practiceQuestion.count({
       where: { practiceQuestionSetId: setId, status: "published" },
     });
@@ -172,6 +196,7 @@ syncRouter.get("/sets/:setId", async (req, res) => {
   if (!set || !set.isPublished || set.isWithdrawn || set.offlinePolicy === "disabled") {
     throw Errors.notFound("Question set not available offline");
   }
+  await assertStudentSubjectAccess(req.authUser!.id, set.topic.subjectId);
 
   const total = await prisma.question.count({
     where: { questionSetId: setId, status: "published" },

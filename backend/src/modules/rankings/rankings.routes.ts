@@ -2,6 +2,7 @@ import { Router } from "express";
 import { requireActiveUser, requireAdmin } from "../../middleware/auth.js";
 import { prisma } from "../../database/prisma.js";
 import { logAdminAudit } from "../curriculum/curriculum.service.js";
+import { assertStudentSubjectAccess } from "../departments/departments.service.js";
 
 export const rankingsRouter = Router();
 rankingsRouter.use(requireActiveUser);
@@ -10,6 +11,10 @@ rankingsRouter.get("/unified", async (req, res) => {
   const period = String(req.query.period ?? "all_time");
   const subjectId = typeof req.query.subjectId === "string" ? req.query.subjectId : undefined;
   const topicId = typeof req.query.topicId === "string" ? req.query.topicId : undefined;
+
+  if (req.authUser?.role === "student" && subjectId) {
+    await assertStudentSubjectAccess(req.authUser.id, subjectId);
+  }
 
   const config = (await prisma.rankingConfiguration.findUnique({
     where: { id: "default" },

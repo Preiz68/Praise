@@ -65,7 +65,7 @@ import {
 } from "@/lib/offline/db";
 import { gradeSingleQuestionLocally } from "@/lib/offline/local-grader";
 import { requestSwBackgroundSync } from "@/lib/pwa/sw-bridge";
-import { shuffleArray } from "@/lib/utils/shuffle";
+import { shuffleArray, shuffleMcqOptions } from "@/lib/utils/shuffle";
 import type { OfflineQuestionRecord } from "@/types/offline";
 import { apiFetch } from "@/lib/http/client";
 import { cn } from "@/lib/utils/cn";
@@ -281,7 +281,10 @@ export function AssessmentRunner({ topicId }: { topicId: string }) {
           difficulty: q.difficulty,
           display_order: idx + 1,
           marks: q.marks,
-          options: q.options,
+          options:
+            q.questionType === "mcq" || q.questionType === "multiple_select"
+              ? shuffleMcqOptions(q.options, `${attemptId}:${q.id}`)
+              : q.options,
           images: q.images,
           requires_unit: q.requiresUnit,
           max_length: q.maxLength,

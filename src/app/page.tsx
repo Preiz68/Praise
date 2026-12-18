@@ -48,17 +48,11 @@ export default async function HomePage() {
 
   return (
     <div className="min-h-screen bg-background text-foreground">
-      {/* Warm Viridian & Terracotta Ambient Backdrop */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none fixed inset-x-0 top-0 -z-10 h-[520px] bg-[radial-gradient(ellipse_75%_55%_at_50%_-12%,rgba(12,110,92,0.12),transparent),radial-gradient(ellipse_45%_40%_at_85%_10%,rgba(217,95,43,0.08),transparent)]"
-      />
-
       {/* Install App Top Banner (shown only if not installed yet) */}
       <WelcomeInstallBanner />
 
       {/* Sticky Responsive Header */}
-      <header className="sticky top-0 z-40 border-b border-border/80 bg-background/85 backdrop-blur-md">
+      <header className="sticky top-0 z-40 border-b border-border bg-background/95 backdrop-blur-md">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3 sm:px-6 sm:py-3.5">
           <Link href="/" className="flex items-center gap-2.5 group min-w-0">
             <img
@@ -258,16 +252,7 @@ export default async function HomePage() {
 
         {/* Academic Arena Feature Spotlight */}
         <section id="arena" className="mt-16 sm:mt-24">
-          <div className="relative overflow-hidden rounded-3xl border border-[#1d3c34] bg-[#0c1d19] text-slate-50 shadow-[var(--shadow-elevated)]">
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute -right-24 -top-24 h-72 w-72 rounded-full bg-emerald-500/20 blur-3xl"
-            />
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute -bottom-24 left-12 h-64 w-64 rounded-full bg-[#d95f2b]/20 blur-3xl"
-            />
-
+          <div className="relative overflow-hidden rounded-2xl border border-[#1d3c34] bg-[#0f1f1b] text-slate-50">
             <div className="relative grid items-center gap-8 p-6 sm:p-10 lg:grid-cols-12 lg:gap-10">
               <div className="space-y-5 lg:col-span-7">
                 <span className="inline-flex items-center gap-2 rounded-full border border-[#d95f2b]/40 bg-[#d95f2b]/15 px-3 py-1 text-xs font-semibold text-[#f7b18a]">

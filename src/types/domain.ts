@@ -14,6 +14,11 @@ export interface Profile {
   is_active: boolean;
   avatar_url: string | null;
   last_active_at: string | null;
+  department_id?: string | null;
+  department_code?: string | null;
+  department_name?: string | null;
+  registered_subject_ids?: string[];
+  onboarding_completed?: boolean;
   created_at: string;
   updated_at: string;
 }

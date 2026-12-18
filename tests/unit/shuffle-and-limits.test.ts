@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { shuffleArray, shuffleMcqOptions } from "@/lib/utils/shuffle";
+import { validateSubmittedAnswerWithDetails } from "@/modules/answer-verification";
 import { startAssessmentSchema, startPracticeSchema } from "@/lib/validation/schemas";
 
 describe("startAssessmentSchema questionCount limits", () => {
@@ -80,5 +81,61 @@ describe("shuffleArray & shuffleMcqOptions", () => {
     expect(shuffledFive.map((o) => o.option_label)).toEqual(["A", "B", "C", "D", "E"]);
     expect(shuffledFive.map((o) => o.display_order)).toEqual([1, 2, 3, 4, 5]);
     expect(shuffledFive.find((o) => o.id === "opt-3")?.option_text).toBe("Choice C");
+  });
+
+  it("preserves authoritative correctness mapping by stable option ID across repeated shuffled attempts", () => {
+    const baseOptions = [
+      { id: "opt-correct", option_label: "A", option_text: "Oxygen", display_order: 1 },
+      { id: "opt-wrong-1", option_label: "B", option_text: "Nitrogen", display_order: 2 },
+      { id: "opt-wrong-2", option_label: "C", option_text: "Argon", display_order: 3 },
+      { id: "opt-wrong-3", option_label: "D", option_text: "Neon", display_order: 4 },
+    ];
+
+    const acceptedRules = [
+      {
+        id: "rule-1",
+        correct_option_id: "opt-correct",
+        answer_text: null,
+        case_sensitive: false,
+        trim_whitespace: true,
+        collapse_whitespace: true,
+        numeric_value: null,
+        numeric_tolerance: null,
+        tolerance_type: "absolute" as const,
+        expected_unit: null,
+        unit_required: false,
+      },
+    ];
+
+    const observedLabels = new Set<string>();
+    for (let attempt = 1; attempt <= 20; attempt++) {
+      const seed = `attempt-${attempt}:q-chem-1`;
+      const shuffled = shuffleMcqOptions(baseOptions, seed);
+      // Same attempt seed must never reshuffle on refresh/navigation
+      expect(shuffleMcqOptions(baseOptions, seed)).toEqual(shuffled);
+      // Visible labels must always be sequential A, B, C, D
+      expect(shuffled.map((o) => o.option_label)).toEqual(["A", "B", "C", "D"]);
+
+      const correctOpt = shuffled.find((o) => o.id === "opt-correct")!;
+      const wrongOpt = shuffled.find((o) => o.id !== "opt-correct")!;
+      observedLabels.add(correctOpt.option_label);
+
+      // Submitting the stable option ID of the correct option always passes regardless of visible letter
+      const rightResult = validateSubmittedAnswerWithDetails(
+        { questionType: "mcq", selectedOptionId: correctOpt.id },
+        acceptedRules
+      );
+      expect(rightResult.isCorrect).toBe(true);
+
+      // Submitting any wrong option ID always fails
+      const wrongResult = validateSubmittedAnswerWithDetails(
+        { questionType: "mcq", selectedOptionId: wrongOpt.id },
+        acceptedRules
+      );
+      expect(wrongResult.isCorrect).toBe(false);
+    }
+
+    // Across 20 distinct attempts, the correct option should appear under multiple visible labels
+    expect(observedLabels.size).toBeGreaterThan(1);
   });
 });

@@ -6,6 +6,7 @@ import { isLatestAttemptQualified } from "../../services/progression.service.js"
 import { validateSubmittedAnswerWithDetails } from "../../services/answer-verification.service.js";
 import { mapDbAcceptedAnswerToRecord } from "../curriculum/curriculum.service.js";
 import { resolveQuestionTiming } from "../../utils/difficulty.js";
+import { assertStudentSubjectAccess } from "../departments/departments.service.js";
 import type { SanitizedQuestionDTO, SubmittedAnswerPayload } from "../../types/domain.js";
 
 function sanitizeQuestionForStudent(
@@ -90,6 +91,8 @@ export async function getTopicAssessmentEntry(params: {
     throw Errors.notFound("Topic not found", "TOPIC_NOT_FOUND");
   }
 
+  await assertStudentSubjectAccess(studentId, topic.subjectId);
+
   const firstTopic = await prisma.topic.findFirst({
     where: { subjectId: topic.subjectId, isPublished: true, isArchived: false },
     orderBy: { displayOrder: "asc" },
@@ -157,6 +160,8 @@ export async function startTopicAssessment(params: {
   if (!topic || !topic.isPublished || topic.isArchived) {
     throw Errors.notFound("Topic not found", "TOPIC_NOT_FOUND");
   }
+
+  await assertStudentSubjectAccess(studentId, topic.subjectId);
 
   // Verify topic unlock (first topic in subject or permanent unlock)
   const firstTopic = await prisma.topic.findFirst({

@@ -144,6 +144,39 @@ enum RatingScopeType {
   topic
 }
 
+enum StudentSubjectStatus {
+  ACTIVE
+  REMOVED
+}
+
+enum StudyNoteStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+enum StudyNoteBlockType {
+  EXPLANATION
+  REACTION
+  EQUATION
+  WORKED_EXAMPLE
+  SUBHEADING
+  BULLET_LIST
+  TABLE
+  IMAGE
+}
+
+enum AcademicChangeRequestType {
+  DEPARTMENT_CHANGE
+  SUBJECT_CHANGE
+}
+
+enum AcademicChangeRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
 // ============================================================================
 // AUTHENTICATION & USERS (Better Auth + Profiles + Settings + Audit)
 // ============================================================================
@@ -189,6 +222,10 @@ model User {
   battleReportsFiled       BattleReport[]              @relation("Reporter")
   syncOperations           SyncOperation[]
   syncAcknowledgments      StudentSyncAcknowledgment[]
+  studentSubjects          StudentSubject[]
+  createdStudyNotes        StudyNote[]                 @relation("StudyNoteAuthor")
+  academicChangeRequests   AcademicChangeRequest[]     @relation("StudentChangeRequests")
+  reviewedChangeRequests   AcademicChangeRequest[]     @relation("AdminReviewedChangeRequests")
 
   @@index([role, isActive])
   @@map("users")
@@ -242,15 +279,19 @@ model Verification {
 }
 
 model UserProfile {
-  userId                  String    @id
-  user                    User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  registeredSubjectIds    String[]  @default([])
+  userId                  String      @id
+  user                    User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  departmentId            String?
+  department              Department? @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  onboardingCompletedAt   DateTime?
+  registeredSubjectIds    String[]    @default([])
   subjectCombinationKey   String?
   subjectCombinationLabel String?
   lastActiveAt            DateTime?
-  createdAt               DateTime  @default(now())
-  updatedAt               DateTime  @updatedAt
+  createdAt               DateTime    @default(now())
+  updatedAt               DateTime    @updatedAt
 
+  @@index([departmentId])
   @@index([subjectCombinationKey])
   @@map("user_profiles")
 }
@@ -323,6 +364,9 @@ model Subject {
   topicMasteries      PermanentTopicMastery[]
   competitiveRatings  CompetitiveRating[]
   battleChallenges    BattleChallenge[]
+  departmentSubjects  DepartmentSubject[]
+  studentSubjects     StudentSubject[]
+  studyNotes          StudyNote[]
 
   @@index([isPublished, displayOrder])
   @@map("subjects")
@@ -352,6 +396,7 @@ model Topic {
   topicMasteries     PermanentTopicMastery[]
   topicLocks         StudentTopicLock[]
   battleChallenges   BattleChallenge[]
+  studyNotes         StudyNote[]
 
   @@index([subjectId, displayOrder])
   @@index([subjectId, isPublished, displayOrder])
@@ -1379,4 +1424,138 @@ model StudentSyncAcknowledgment {
 
   @@unique([studentId, setId, kind])
   @@map("student_sync_acknowledgments")
+}
+
+// ============================================================================
+// DEPARTMENTS, STUDENT SUBJECT ACCESS & STRUCTURED STUDY NOTES
+// ============================================================================
+
+model Department {
+  id           String   @id @default(uuid())
+  code         String   @unique
+  name         String
+  slug         String   @unique
+  description  String   @default("")
+  displayOrder Int      @default(1)
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  departmentSubjects     DepartmentSubject[]
+  studentProfiles        UserProfile[]
+  academicChangeRequests AcademicChangeRequest[]
+
+  @@index([isActive, displayOrder])
+  @@map("departments")
+}
+
+model DepartmentSubject {
+  id           String     @id @default(uuid())
+  departmentId String
+  department   Department @relation(fields: [departmentId], references: [id], onDelete: Cascade)
+  subjectId    String
+  subject      Subject    @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  isCommon     Boolean    @default(false)
+  isActive     Boolean    @default(true)
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  @@unique([departmentId, subjectId])
+  @@index([subjectId])
+  @@map("department_subjects")
+}
+
+model StudentSubject {
+  id         String               @id @default(uuid())
+  studentId  String
+  student    User                 @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  subjectId  String
+  subject    Subject              @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  status     StudentSubjectStatus @default(ACTIVE)
+  selectedAt DateTime             @default(now())
+  updatedAt  DateTime             @updatedAt
+
+  @@unique([studentId, subjectId])
+  @@index([studentId, status])
+  @@index([subjectId, status])
+  @@map("student_subjects")
+}
+
+model AcademicChangeRequest {
+  id                    String                      @id @default(uuid())
+  studentId             String
+  student               User                        @relation("StudentChangeRequests", fields: [studentId], references: [id], onDelete: Cascade)
+  requestType           AcademicChangeRequestType
+  requestedDepartmentId String?
+  requestedDepartment   Department?                 @relation(fields: [requestedDepartmentId], references: [id], onDelete: SetNull)
+  requestedSubjectIds   String[]                    @default([])
+  reason                String                      @default("")
+  status                AcademicChangeRequestStatus @default(PENDING)
+  reviewedBy            String?
+  reviewer              User?                       @relation("AdminReviewedChangeRequests", fields: [reviewedBy], references: [id], onDelete: SetNull)
+  reviewedAt            DateTime?
+  reviewNotes           String?
+  createdAt             DateTime                    @default(now())
+  updatedAt             DateTime                    @updatedAt
+
+  @@index([studentId, status])
+  @@index([status, createdAt(sort: Desc)])
+  @@map("academic_change_requests")
+}
+
+model StudyNote {
+  id           String          @id @default(uuid())
+  subjectId    String
+  subject      Subject         @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  topicId      String
+  topic        Topic           @relation(fields: [topicId], references: [id], onDelete: Cascade)
+  title        String
+  slug         String
+  summary      String          @default("")
+  status       StudyNoteStatus @default(DRAFT)
+  version      Int             @default(1)
+  displayOrder Int             @default(1)
+  createdBy    String?
+  author       User?           @relation("StudyNoteAuthor", fields: [createdBy], references: [id], onDelete: SetNull)
+  publishedAt  DateTime?
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+
+  points StudyNotePoint[]
+
+  @@unique([topicId, slug])
+  @@index([subjectId, status, displayOrder])
+  @@index([topicId, status, displayOrder])
+  @@map("study_notes")
+}
+
+model StudyNotePoint {
+  id        String    @id @default(uuid())
+  noteId    String
+  note      StudyNote @relation(fields: [noteId], references: [id], onDelete: Cascade)
+  position  Int
+  statement String
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  blocks StudyNoteBlock[]
+
+  @@index([noteId, position])
+  @@map("study_note_points")
+}
+
+model StudyNoteBlock {
+  id        String             @id @default(uuid())
+  pointId   String
+  point     StudyNotePoint     @relation(fields: [pointId], references: [id], onDelete: Cascade)
+  position  Int
+  type      StudyNoteBlockType
+  label     String?
+  content   String             @default("")
+  metadata  Json?
+  createdAt DateTime           @default(now())
+  updatedAt DateTime           @updatedAt
+
+  @@index([pointId, position])
+  @@map("study_note_blocks")
 }

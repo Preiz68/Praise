@@ -35,6 +35,8 @@ export async function gradeSingleQuestionLocally(
   let candidate = "";
   if (ans.questionType === "mcq" && ans.selectedOptionId) {
     candidate = ans.selectedOptionId;
+  } else if (ans.questionType === "multiple_select" && ans.selectedOptionIds?.length) {
+    candidate = [...new Set(ans.selectedOptionIds)].sort().join(",");
   } else if (ans.questionType === "short_answer" && ans.textAnswer) {
     candidate = normalizeTextForHash(ans.textAnswer, Boolean(check.caseSensitive));
   } else if (ans.questionType === "numerical" && ans.numericValue) {

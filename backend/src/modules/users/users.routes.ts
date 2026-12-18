@@ -10,6 +10,7 @@ import {
   updateProfileSchema,
 } from "../../utils/validation.js";
 import {
+  getAvailableSubjectsForStudentProfile,
   getStudentSubjectCombination,
   getUserProfile,
   recordHeartbeat,
@@ -43,11 +44,7 @@ profileRouter.patch(
 profileRouter.get("/subjects", async (req, res) => {
   const [combination, available] = await Promise.all([
     getStudentSubjectCombination(req.authUser!.id),
-    prisma.subject.findMany({
-      where: { isPublished: true, isArchived: false },
-      orderBy: { displayOrder: "asc" },
-      select: { id: true, title: true, subjectCode: true },
-    }),
+    getAvailableSubjectsForStudentProfile(req.authUser!.id),
   ]);
   res.json({
     combination,

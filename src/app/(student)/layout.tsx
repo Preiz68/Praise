@@ -21,6 +21,9 @@ export default async function StudentLayout({ children }: { children: React.Reac
   if (auth.profile.role === "admin") {
     redirect("/admin");
   }
+  if (auth.profile.onboarding_completed === false) {
+    redirect("/onboarding");
+  }
 
   return (
     <AppShell
